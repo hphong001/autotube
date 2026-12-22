@@ -29470,7 +29470,7 @@
             if (cw && !document.getElementById('kr-view')) {
                 var v = document.createElement('div'); v.className = 'kr-view'; v.id = 'kr-view';
                 function 카드(id, 제목, 작은, 넓게) { return '<div class="kr-card' + (넓게 ? ' kr-wide' : '') + '"><h4><span id="' + id + '-h">' + 제목 + '</span> <small id="' + id + '-t">' + (작은 || '') + '</small></h4><div id="' + id + '"></div></div>'; }
-                v.innerHTML = 글자바HTML('kr') + '<div class="kr-tabs" id="kr-tabs">' + 탭목록.map(function (t) { return '<button type="button" data-t="' + t + '">' + t + '</button>'; }).join('') + '<div class="sz-brief" id="kr-brief"></div><span class="kr-stat" id="kr-stat"></span><span class="sz-ver">판 2026.12.22a</span></div>' +
+                v.innerHTML = 글자바HTML('kr') + '<div class="kr-tabs" id="kr-tabs">' + 탭목록.map(function (t) { return '<button type="button" data-t="' + t + '">' + t + '</button>'; }).join('') + '<div class="sz-brief" id="kr-brief"></div><span class="kr-stat" id="kr-stat"></span><span class="sz-ver">판 2026.12.22b</span></div>' +
                     '<div class="kr-two" id="kr-two">' +
                     '<div class="kr-pane" data-t="시장">' +
                         카드('kr-pj', '오늘 장 판정', '', 1) +
@@ -29490,7 +29490,7 @@
                 v.querySelector('#kr-tabs').addEventListener('click', function (e) { var b = e.target.closest('button[data-t]'); if (b && /^(보유|계산기)$/.test(b.getAttribute('data-t'))) { 창열기(b.getAttribute('data-t')); return; } if (b) 국탭바꾸기(b.getAttribute('data-t')); });
                 v.querySelector('#kr-sort').addEventListener('click', function (e) { var b = e.target.closest('button[data-s]'); if (b) { 상태.정렬 = b.getAttribute('data-s'); 저장('sz_kr_sort', 상태.정렬); 종목그리기(); } });
                 v.querySelector('#kr-nws').addEventListener('click', function (e) { var b = e.target.closest('button[data-nf]'); if (b) { 상태.뉴스필터 = b.getAttribute('data-nf'); 뉴스(); } });
-                v.querySelector('#kr-tch').addEventListener('click', function (e) { if (e.target.closest('button[data-a="tchclr"]')) { 터치_지우기(); 터치그리기(document.getElementById('kr-tch')); } });
+                v.querySelector('#kr-tch').addEventListener('click', function (e) { if (e.target.closest('button[data-a="tchcp"]')) { 터치_복사(); return; } if (e.target.closest('button[data-a="tchclr"]')) { 터치_지우기(); 터치그리기(document.getElementById('kr-tch')); } });
                 v.querySelector('#kr-fz').addEventListener('click', function (e) { if (e.target.closest('button[data-a="fzclr"]')) { 멈춤.목록 = []; 저장(멈춤.키, []); 멈춤그리기(document.getElementById('kr-fz')); } });
                 v.querySelector('#kr-nq').addEventListener('submit', function (e) { e.preventDefault(); var f = e.target; 뉴스검색(f.q.value, f.d.value); });
                 v.querySelector('#kr-nsr').addEventListener('click', function (e) { var b = e.target.closest('button[data-a="nclr"]'); if (b) { 상태.뉴스검색 = null; var f = document.getElementById('kr-nq'); if (f) f.q.value = ''; 뉴스검색그리기(); } });
@@ -31469,7 +31469,7 @@
         function 미만들기() {
             var cw = document.querySelector('.content-wrapper'); if (!cw || document.getElementById('us-tabbar')) return;
             var bar = document.createElement('div'); bar.className = 'us-tabbar'; bar.id = 'us-tabbar';
-            bar.innerHTML = '<div class="sz-live" id="sz-live" style="display:none"></div>' + 미탭목록.map(function (t) { return '<button type="button" data-ut="' + t + '">' + ({ 예측: '예측시장', 일정: '캘린더' }[t] || t) + '</button>'; }).join('') + (격 ? '' : '<div class="sz-brief" id="us-brief"></div>') + '<span class="us-stat" id="us-stat"></span><span class="sz-ver" title="대시보드 파일 판 (데이터 PC · 브라우저가 같은 파일인지 확인용)">판 2026.12.22a</span>';
+            bar.innerHTML = '<div class="sz-live" id="sz-live" style="display:none"></div>' + 미탭목록.map(function (t) { return '<button type="button" data-ut="' + t + '">' + ({ 예측: '예측시장', 일정: '캘린더' }[t] || t) + '</button>'; }).join('') + (격 ? '' : '<div class="sz-brief" id="us-brief"></div>') + '<span class="us-stat" id="us-stat"></span><span class="sz-ver" title="대시보드 파일 판 (데이터 PC · 브라우저가 같은 파일인지 확인용)">판 2026.12.22b</span>';
             // 대시보드2: 차트 자리를 줄이지 않도록 위 시황 줄(미장/국장 단추 옆)에 작게 2줄 / 대시보드1: 차트 위 한 줄
             var tb = document.querySelector('.top-bar'), sw = document.getElementById('mkt-sw');
             if (격 && tb && sw && sw.parentNode === tb) {
@@ -31492,7 +31492,7 @@
             cw.appendChild(v);
             bar.addEventListener('click', function (e) { var b = e.target.closest('button[data-ut]'); if (!b) return; var t = b.getAttribute('data-ut'); if (/^(보유|계산기|예측|SNS|일정|종목)$/.test(t)) { 창열기(t); return; } 미탭바꾸기(t); });
             v.querySelector('#us-sig').addEventListener('click', function (e) { var b = e.target.closest('button[data-sf]'); if (b) { 미.신호필터 = b.getAttribute('data-sf'); 미신호(); return; } var r = e.target.closest('[data-tk]'); if (r && typeof panelTickers !== 'undefined' && panelTickers.indexOf(r.getAttribute('data-tk')) >= 0) { var t = r.getAttribute('data-tk'); 미탭바꾸기('차트'); setTimeout(function () { try { 알림_패널로가기(t); } catch (er) { } }, 60); } });
-            v.querySelector('#us-tch').addEventListener('click', function (e) { if (e.target.closest('button[data-a="tchclr"]')) { 터치_지우기(); 터치그리기(document.getElementById('us-tch')); } });
+            v.querySelector('#us-tch').addEventListener('click', function (e) { if (e.target.closest('button[data-a="tchcp"]')) { 터치_복사(); return; } if (e.target.closest('button[data-a="tchclr"]')) { 터치_지우기(); 터치그리기(document.getElementById('us-tch')); } });
             v.querySelector('#us-fz').addEventListener('click', function (e) { if (e.target.closest('button[data-a="fzclr"]')) { 멈춤.목록 = []; 저장(멈춤.키, []); 멈춤그리기(document.getElementById('us-fz')); } });
             v.querySelector('#us-nq').addEventListener('submit', function (e) { e.preventDefault(); var f = e.target; 뉴스검색(f.q.value, f.d.value, false, 미판); });
             v.querySelector('#us-nsr').addEventListener('click', function (e) { var b = e.target.closest('button[data-a="nclr"]'); if (b) { 상태.미뉴스검색 = null; var f = document.getElementById('us-nq'); if (f) f.q.value = ''; 뉴스검색그리기(미판); } });
@@ -32104,6 +32104,40 @@
                 Object.keys(터치.붙잡힘).forEach(function (k) { var x = 터치.붙잡힘[k]; if (!x.알림 && 지금 - x.at > 8000) { x.알림 = true; 터치남기기({ 종류: '붙잡힌 포인터', 대상: x.대상 }); } });
             }, 2000);
         })();
+        // 복사: 요약 + 기록 전부(최근 80건)를 글로 → 클립보드 (캡처하기 어려운 태블릿용)
+        function 터치_글() {
+            var 지금 = Date.now(), 시각 = function (t) { return new Date(t + 9 * 3600e3).toISOString().slice(5, 19).replace('T', ' ').replace('-', '/'); };
+            var 긴1 = 터치.긴.filter(function (x) { return 지금 - x.at < 60000; }), 늦1 = 터치.입력늦음.filter(function (x) { return 지금 - x.at < 60000; });
+            var 메 = null; try { 메 = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null; } catch (e) { }
+            var 줄 = ['[터치 진단] ' + (격 ? '대시보드2' : '대시보드1') + ' · 복사 ' + 시각(지금) + ' (KST) · 판 ' + ((document.body.innerHTML.match(/판 (\d{4}\.\d{2}\.\d{2}[a-z]?)/) || [])[1] || '?'),
+                '기기: ' + navigator.userAgent + ' · 코어 ' + (navigator.hardwareConcurrency || '?') + (navigator.deviceMemory ? ' · 메모리 ' + navigator.deviceMemory + 'GB' : '') + ' · 화면 ' + screen.width + 'x' + screen.height + ' · 배율 ' + (window.devicePixelRatio || 1),
+                '화면 켠 지 ' + Math.round((지금 - 터치.켜진때) / 1000) + '초 · 마지막 터치 ' + (터치.마지막누름 ? Math.round((지금 - 터치.마지막누름) / 1000) + '초 전' : '없음') +
+                ' · 끝나지 않은 터치 ' + Object.keys(터치.열린).filter(function (k) { return 지금 - 터치.열린[k].at > 8000; }).length + ' · 붙잡힌 포인터 ' + Object.keys(터치.붙잡힘).length,
+                '최근 1분 긴 작업 ' + 긴1.length + '번 합 ' + 긴1.reduce(function (a, x) { return a + x.ms; }, 0) + 'ms 최대 ' + 긴1.reduce(function (a, x) { return Math.max(a, x.ms); }, 0) + 'ms · 입력 처리 늦음 최대 ' + (늦1.length ? 늦1.reduce(function (a, x) { return Math.max(a, x.ms); }, 0) + 'ms' : '-') +
+                (메 != null ? ' · 메모리 ' + 메 + 'MB' : '') + ' · 화면 요소 ' + document.getElementsByTagName('*').length, '— 기록 (최근 → 예전) —'];
+            터치.목록.forEach(function (x) {
+                var 글 = x.종류;
+                if (x.종류 === '누름') 글 += ' 손가락' + x.손가락 + (x.늦음 != null ? ' 늦음' + x.늦음 + 'ms' : '') + ' ' + x.대상 + (x.클릭 ? ' → 클릭 ' + x.클릭ms + 'ms ' + x.클릭 : ' → 클릭 없음');
+                else if (x.종류 === '취소') 글 += ' 남은손가락' + x.손가락 + ' ' + x.대상;
+                else if (x.종류 === '끝나지 않은 터치') 글 += ' ' + x.초 + '초';
+                else if (x.종류 === '붙잡힌 포인터') 글 += ' ' + x.대상;
+                줄.push(시각(x.at) + ' ' + 글);
+            });
+            return 줄.join('\n');
+        }
+        function 터치_복사() {
+            var t = 터치_글();
+            function 옛방식() {
+                var a = document.createElement('textarea'); a.value = t; a.setAttribute('readonly', ''); a.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+                document.body.appendChild(a); a.select(); a.setSelectionRange(0, t.length);
+                var ok = false; try { ok = document.execCommand('copy'); } catch (e) { }
+                a.remove(); 알림_잠깐(ok ? '터치 진단 내용을 복사했습니다 (' + 터치.목록.length + '건)' : '복사하지 못했습니다');
+            }
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(function () { 알림_잠깐('터치 진단 내용을 복사했습니다 (' + 터치.목록.length + '건)'); }, 옛방식);
+                else 옛방식();
+            } catch (e) { 옛방식(); }
+        }
         function 터치그리기(el) {
             if (!el) return;
             if (!본인()) { el.parentNode.style.display = 'none'; return; }
@@ -32133,7 +32167,7 @@
                 return '<div class="us-sg us-fz"><span class="tm">' + 시 + '</span><span class="kd ' + (경고 ? 'k-시장' : 'k-급증') + '">' + esc(x.종류) + '</span>' + 글 + '</div>';
             }).join('');
             넣기(el, 요약 + (목 ? '<div class="kr-nlist us-sigl">' + 목 + '</div>' : '<div class="kr-empty">기록 없음 · 화면을 누르면 여기에 남습니다</div>') +
-                '<div class="kr-sub">터치가 안 될 때 몇 번 눌러 보고 → 화면을 껐다 켠 뒤 이 칸을 캡처해 주세요 · 이 창(' + (격 ? '대시보드2' : '대시보드1') + ')만 기록 · 본인 기기에서만 보임 <button type="button" class="kr-nclr" data-a="tchclr">지우기</button></div>');
+                '<div class="kr-sub">터치가 안 될 때 몇 번 눌러 보고 → 화면을 껐다 켠 뒤 이 칸을 캡처해 주세요 · 이 창(' + (격 ? '대시보드2' : '대시보드1') + ')만 기록 · 본인 기기에서만 보임 <button type="button" class="kr-nclr" data-a="tchcp">복사</button> <button type="button" class="kr-nclr" data-a="tchclr">지우기</button></div>');
         }
         function 멈춤그리기(el) {
             if (!el) return;
