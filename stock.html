@@ -9,6 +9,101 @@
     <link rel="preconnect" href="https://hphong-2cb03-default-rtdb.asia-southeast1.firebasedatabase.app">
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+    <script>
+        // ★ 서버 거울 (데이터 PC 의 대시보드1·2 에서만): 이 PC 프로그램이 서버(Firebase)에 쓰려던 내용을 실시간 통로로 직접 받아,
+        //   서버에서 온 것처럼 같은 구독(시세·패널·체결 흐름·키움 신호·엔진 등)에 먼저 넣음 → 서버 상태(다른 PC)와 상관없이 자기 키움 자료로 갱신
+        //   - 체크박스9 를 꺼서 서버로 안 보내도 이 PC 화면은 그대로 실시간
+        //   - 이 PC 자료가 15초 넘게 안 오면 서버 값으로 되돌아감 · 브라우저·휴대폰은 해당 없음 (서버만 봄)
+        (function () {
+            if (!(window.chrome && window.chrome.webview)) return;
+            if (!(window.firebase && firebase.database && firebase.database.Reference)) return;
+            var R = firebase.database.Reference.prototype, 원on = R.on, 원off = R.off;
+            var 거울 = {}, 등록 = [], 마지막 = 0, 활성 = false, 활성ms = 15000;
+            function 조각(p) { return p ? String(p).split('/').filter(Boolean) : []; }
+            function 경로(ref) {
+                try { var m = String(ref.toString()).match(/^https?:\/\/[^\/]+\/?(.*)$/); return decodeURIComponent((m ? m[1] : '').replace(/\/+$/, '')); } catch (e) { return null; }
+            }
+            function 얻기(p) { var o = 거울, a = 조각(p); for (var i = 0; i < a.length; i++) { if (o == null || typeof o !== 'object') return undefined; o = o[a[i]]; } return o; }
+            function 넣기(p, v) {
+                var a = 조각(p);
+                if (!a.length) { 거울 = v && typeof v === 'object' ? v : {}; return; }
+                var o = 거울;
+                for (var i = 0; i < a.length - 1; i++) { if (o[a[i]] == null || typeof o[a[i]] !== 'object') o[a[i]] = {}; o = o[a[i]]; }
+                if (v === null || v === undefined) delete o[a[a.length - 1]]; else o[a[a.length - 1]] = v;
+            }
+            function 서버값(v) {   // {".sv":"timestamp"} → 지금 시각 (서버 기준)
+                if (v && typeof v === 'object') {
+                    if (v['.sv'] === 'timestamp') return Date.now() + (Number(window.fbServerOffset) || 0);
+                    Object.keys(v).forEach(function (k) { v[k] = 서버값(v[k]); });
+                }
+                return v;
+            }
+            function 스냅(p, v) {
+                return {
+                    val: function () { return v == null ? null : JSON.parse(JSON.stringify(v)); },
+                    exists: function () { return v != null; },
+                    key: 조각(p).pop() || null,
+                    child: function (c) { var x = v; 조각(c).forEach(function (k) { x = x != null && typeof x === 'object' ? x[k] : undefined; }); return 스냅(p + '/' + c, x); },
+                    forEach: function (fn) { return v != null && typeof v === 'object' ? Object.keys(v).some(function (k) { return fn(스냅(p + '/' + k, v[k])) === true; }) : false; },
+                    numChildren: function () { return v != null && typeof v === 'object' ? Object.keys(v).length : 0; }
+                };
+            }
+            function 겹침(a, b) { return a === b || a === '' || b === '' || a.indexOf(b + '/') === 0 || b.indexOf(a + '/') === 0; }
+            function 알림(r) { var v = 얻기(r.길); if (v === undefined) return; try { r.cb.call(r.ctx, 스냅(r.길, v)); } catch (e) { console.warn('[서버 거울]', r.길, e); } }
+
+            R.on = function (ev, cb, a3, a4) {
+                var 길 = ev === 'value' && typeof cb === 'function' ? 경로(this) : null;
+                if (길 === null) return 원on.apply(this, arguments);
+                var ctx = a3 && typeof a3 === 'object' ? a3 : (a4 && typeof a4 === 'object' ? a4 : this);
+                var r = { 길: 길, cb: cb, ctx: ctx, 서버: undefined, 서버있음: false };
+                r.감싼 = function (snap) {
+                    r.서버 = snap.val(); r.서버있음 = true;
+                    if (활성 && 얻기(r.길) !== undefined) return;   // 이 PC 자료가 있으면 서버 값은 쓰지 않음
+                    cb.call(ctx, snap);
+                };
+                cb.__거울 = cb.__거울 || []; cb.__거울.push(r);
+                등록.push(r);
+                원on.call(this, ev, r.감싼, a3, a4);
+                if (활성 && 얻기(길) !== undefined) setTimeout(function () { if (등록.indexOf(r) >= 0) 알림(r); }, 0);
+                return cb;
+            };
+            R.off = function (ev, cb, a3) {
+                var 길 = 경로(this);
+                if (typeof cb === 'function' && cb.__거울) {
+                    var 남김 = [];
+                    cb.__거울.forEach(function (r) {
+                        if (r.길 !== 길) { 남김.push(r); return; }
+                        var i = 등록.indexOf(r); if (i >= 0) 등록.splice(i, 1);
+                        원off.call(this, ev, r.감싼, a3);
+                    }, this);
+                    cb.__거울 = 남김;
+                    return 원off.apply(this, arguments);
+                }
+                if ((ev === undefined || ev === 'value') && cb === undefined) 등록 = 등록.filter(function (r) { return r.길 !== 길; });
+                return 원off.apply(this, arguments);
+            };
+
+            // 데이터 PC 프로그램에서 받은 서버 쓰기 사본 { 방법: PUT|PATCH|DELETE|POST, 길, 값 }
+            window.거울_쓰기 = function (m) {
+                var 방법 = String(m.방법 || '').toUpperCase(), 길 = String(m.길 || '').replace(/^\/+|\/+$/g, ''), 값 = 서버값(m.값), 쓴 = [];
+                if (방법 === 'PATCH' && 값 && typeof 값 === 'object') Object.keys(값).forEach(function (k) { var p = 길 ? 길 + '/' + k : k; 넣기(p, 값[k]); 쓴.push(조각(p).join('/')); });
+                else if (방법 === 'PUT') { 넣기(길, 값); 쓴.push(길); }
+                else if (방법 === 'DELETE') { 넣기(길, null); 쓴.push(길); }
+                else return;   // POST(새 키 추가)는 거울에 넣지 않음
+                마지막 = Date.now();
+                if (!활성) { 활성 = true; console.log('[서버 거울] 이 PC 키움 자료로 화면 갱신 시작'); }
+                등록.slice().forEach(function (r) { if (쓴.some(function (w) { return 겹침(r.길, w); })) 알림(r); });
+            };
+            // 이 PC 자료가 끊기면 서버 값으로 되돌림
+            setInterval(function () {
+                if (!활성 || Date.now() - 마지막 < 활성ms) return;
+                활성 = false; 거울 = {};
+                console.log('[서버 거울] 이 PC 자료 끊김 → 서버 값 사용');
+                등록.slice().forEach(function (r) { if (r.서버있음) { try { r.cb.call(r.ctx, 스냅(r.길, r.서버)); } catch (e) { } } });
+            }, 3000);
+            window.거울_상태 = function () { return { 활성: 활성, 마지막: 마지막, 구독: 등록.length }; };
+        })();
+    </script>
     <!-- 화면 전체 폰트: Pretendard (불러오지 못하면 맑은 고딕) -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
     <style>
@@ -7771,6 +7866,45 @@
             overflow: hidden;
         }
 
+        /* 대시보드2 체결 목록 (차트 귀퉁이 · 불투명 · 또렷하게 · 차트 조작을 막지 않음 · 단추만 눌림) */
+        .kc-tl { position: absolute; z-index: 4; width: 132px; padding: 4px 6px 5px; border-radius: 6px; font: 600 12.5px/1.3 Consolas, 'D2Coding', monospace; pointer-events: none; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
+        .kc-tl.dark { background: #0d1220; border: 1px solid #3a4560; color: #e8edf5; }
+        .kc-tl.light { background: #ffffff; border: 1px solid #9aa6bb; color: #1b2433; }
+        .kc-tl-h { display: flex; align-items: center; gap: 3px; margin-bottom: 3px; font-size: 11.5px; font-weight: 800; }
+        .kc-tl.dark .kc-tl-h { color: #f5c542; } .kc-tl.light .kc-tl-h { color: #9a6a00; }
+        .kc-tl-r { flex: 1; white-space: nowrap; }
+        .kc-tl-h button { pointer-events: auto; cursor: pointer; border-radius: 4px; font-family: inherit; font-weight: 700; font-size: 11px; line-height: 1; padding: 3px 5px; border: 1px solid; background: transparent; }
+        .kc-tl.dark .kc-tl-h button { color: #cfd6e4; border-color: #4a5672; } .kc-tl.light .kc-tl-h button { color: #3a4659; border-color: #9aa6bb; }
+        .kc-tl-h button.on { background: #f5c542; color: #000 !important; border-color: #f5c542 !important; }
+        .kc-tl-b > div { display: flex; justify-content: space-between; gap: 6px; }
+        .kc-tl.dark .kc-tl-b .b { color: #ff4d4d; } .kc-tl.dark .kc-tl-b .s { color: #3d9bff; } .kc-tl.dark .kc-tl-b .m { color: #b8c0cc; }
+        .kc-tl.light .kc-tl-b .b { color: #d81b1b; } .kc-tl.light .kc-tl-b .s { color: #1259d6; } .kc-tl.light .kc-tl-b .m { color: #5d6675; }
+        .kc-tl-b .big { font-weight: 900; background: rgba(245, 197, 66, .45); border-radius: 3px; }
+        .kc-tl-q { display: flex; gap: 4px; margin-top: 6px; padding-top: 5px; border-top: 1px dashed rgba(128,128,128,.45); }
+        .kc-tl-q > div { flex: 1; text-align: center; border-radius: 4px; padding: 2px 0; font: 900 15px/1.15 Consolas, monospace; }
+        .kc-tl-q small { display: block; font: 700 10px/1.2 'Pretendard', 'Malgun Gothic', sans-serif; opacity: .85; }
+        .kc-tl.dark .kc-tl-q .qb { color: #ff4d4d; background: rgba(255,77,77,.12); } .kc-tl.dark .kc-tl-q .qa { color: #3d9bff; background: rgba(61,155,255,.12); }
+        .kc-tl.light .kc-tl-q .qb { color: #d81b1b; background: rgba(216,27,27,.08); } .kc-tl.light .kc-tl-q .qa { color: #1259d6; background: rgba(18,89,214,.08); }
+        .kc-tl-q .hi { outline: 2px solid currentColor; }
+        /* 대시보드2 옵션 상자: 체결 목록 옆(안쪽)·아래 맞춤 · 가장 가까운 만기의 콜 OI 상위 4 (위) / 풋 OI 상위 4 (아래) */
+        .kc-op { position: absolute; z-index: 4; width: 172px; padding: 4px 6px 5px; border-radius: 6px; font: 600 11px/14px Consolas, 'D2Coding', monospace; pointer-events: none; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
+        .kc-op.dark { background: #0d1220; border: 1px solid #3a4560; color: #e8edf5; }
+        .kc-op.light { background: #ffffff; border: 1px solid #9aa6bb; color: #1b2433; }
+        .kc-op-h { font: 800 11px/1.35 'Pretendard', 'Malgun Gothic', sans-serif; margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .kc-op.dark .kc-op-h { color: #f5c542; } .kc-op.light .kc-op-h { color: #9a6a00; }
+        .kc-op-r { display: flex; align-items: center; gap: 4px; }
+        .kc-op-r .k { flex: none; min-width: 4ch; text-align: left; }
+        .kc-op-r .bar { flex: 1; height: 7px; position: relative; }
+        .kc-op-r .bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; opacity: .55; }
+        .kc-op-r .n { flex: none; min-width: 5ch; text-align: right; }
+        .kc-op-r .d { flex: none; min-width: 7ch; opacity: .85; text-align: left; }
+        .kc-op-r.top { font-weight: 900; } .kc-op-r.top .bar i { opacity: 1; }
+        .kc-op.dark .kc-op-r.c { color: #ff4d4d; } .kc-op.dark .kc-op-r.c .bar i { background: #ff4d4d; }
+        .kc-op.dark .kc-op-r.p { color: #3d9bff; } .kc-op.dark .kc-op-r.p .bar i { background: #3d9bff; }
+        .kc-op.light .kc-op-r.c { color: #d81b1b; } .kc-op.light .kc-op-r.c .bar i { background: #d81b1b; }
+        .kc-op.light .kc-op-r.p { color: #1259d6; } .kc-op.light .kc-op-r.p .bar i { background: #1259d6; }
+        .kc-op-now { text-align: center; font-weight: 900; margin: 2px 0; border-top: 1px dashed rgba(128,128,128,.5); border-bottom: 1px dashed rgba(128,128,128,.5); }
+        .kc-op.dark .kc-op-now { color: #22d3ee; } .kc-op.light .kc-op-now { color: #0b7fa3; }
         .kc-c {
             position: absolute;
             inset: 0;
@@ -8300,6 +8434,18 @@
                 .kc-pj.pin::after {
                     display: none;
                 }
+
+            /* 판정 레이블 둘째 줄: 종목 수급 · 시장 (글자 색만) */
+            .kc-pj .pj2 { font-size: 11.5px; font-weight: 800; line-height: 15px; margin-top: 1px; padding-top: 1px; border-top: 1px solid rgba(255,255,255,.12); }
+            .kc-pj .pj2.solo { border-top: 0; margin-top: 0; padding-top: 0; }
+            .kc-pj .pj2 i { font-style: normal; opacity: .55; font-weight: 400; }
+            .kc-pj .q-b3 { color: #ff4d4d; } .kc-pj .q-b2 { color: #ff7a7a; } .kc-pj .q-b1 { color: #ffaaaa; }
+            .kc-pj .q-s3 { color: #3d82ff; } .kc-pj .q-s2 { color: #7aa8ff; } .kc-pj .q-s1 { color: #a9c6ff; }
+            .kc-pj .q-n, .kc-pj .m-fl { color: #9aa3b5; } .kc-pj .m-up { color: #ff6b6b; } .kc-pj .m-dn { color: #6f9fff; }
+            .kc-pj.light .pj2 { border-top-color: rgba(0,0,0,.12); }
+            .kc-pj.light .q-b3 { color: #d01f28; } .kc-pj.light .q-b2 { color: #e0525a; } .kc-pj.light .q-b1 { color: #ec8a8f; }
+            .kc-pj.light .q-s3 { color: #1756d6; } .kc-pj.light .q-s2 { color: #4a7fe6; } .kc-pj.light .q-s1 { color: #84a8ee; }
+            .kc-pj.light .q-n, .kc-pj.light .m-fl { color: #7a808c; } .kc-pj.light .m-up { color: #d6262f; } .kc-pj.light .m-dn { color: #1f5fe0; }
 
             .kc-pj.pj-up {
                 color: #ff7a7a;
@@ -11753,6 +11899,23 @@
             font-size: 11px;
         }
 
+        /* 키움 계좌 원본 (테스트) */
+        .kwr-box { margin: 0 0 12px; padding: 8px 10px; border: 1px dashed #f5c542; border-radius: 10px; background: rgba(245,197,66,.04); }
+        .kwr-box > summary { cursor: pointer; font-size: 1.05em; } .kwr-box > summary small { opacity: .75; font-weight: 400; }
+        .kwr-sec { margin: 6px 0; padding: 4px 8px; border-left: 3px solid #3d4766; background: rgba(255,255,255,.02); border-radius: 6px; }
+        .kwr-sec > summary { cursor: pointer; padding: 3px 0; } .kwr-sec small { opacity: .7; }
+        .kwr-ok { color: #4caf50; font-style: normal; } .kwr-err { color: #ff6b6b; font-style: normal; } .kwr-wait { color: #9aa4b8; font-style: normal; } .kwr-fast { color: #f5c542; opacity: 1 !important; }
+        .kwr-kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 3px 10px; margin: 4px 0 6px; }
+        .kwr-kv > div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid rgba(255,255,255,.06); padding: 2px 0; }
+        .kwr-kv span { opacity: .8; } .kwr-kv b { font-variant-numeric: tabular-nums; text-align: right; word-break: break-all; }
+        .kwr-tt { margin: 6px 0 2px; font-weight: 700; } .kwr-0 { opacity: .55; font-style: normal; padding: 2px 0; }
+        .kwr-wrap { overflow-x: auto; max-height: 360px; } .kwr-tbl { border-collapse: collapse; font-size: .85em; white-space: nowrap; }
+        .kwr-tbl th, .kwr-tbl td { border: 1px solid rgba(255,255,255,.08); padding: 2px 6px; text-align: right; font-variant-numeric: tabular-nums; }
+        .kwr-tbl th { position: sticky; top: 0; background: #1a1f2e; text-align: center; } .kwr-tbl th small { opacity: .6; font-weight: 400; }
+        .kwr-btn { margin: 0 6px; padding: 2px 10px; border-radius: 6px; border: 1px solid #f5c542; background: transparent; color: #f5c542; font-weight: 700; cursor: pointer; }
+        .kwr-btn.on { background: #f5c542; color: #1a1f2e; } .kwr-stop { color: #ff9f43; }
+        .kwr-ev { border-top: 1px solid rgba(255,255,255,.08); padding-top: 4px; }
+        .kw-no { margin-left: 6px; padding: 1px 8px; border-radius: 6px; font-size: .8em; font-weight: 800; color: #f5c542; background: rgba(245,197,66,.12); letter-spacing: .5px; }
         .kr-htbl small.w {
             display: block;
             color: #8b93a7;
@@ -20365,7 +20528,7 @@
                     차트_내림(i);
                     currentChartTicker[i] = null;
                 } else if (!숨 && 전 && panelTickers[i]) {   // 다시 보일 때 차트 다시 (종목을 바꾸는 중이면 바뀔 종목으로)
-                    var 선택 = document.getElementById('ticker-select-' + i), 차트종목 = (선택 && 선택.value) || panelTickers[i];
+                    var 차트종목 = 패널_차트종목(i);
                     currentChartTicker[i] = 차트종목; updateChartWidget(i, 차트종목);
                 }
             });
@@ -20840,7 +21003,7 @@
             function 값(v) { return v > 0 ? Number(v).toFixed(4).replace(/0+$/, '').replace(/\.$/, '') : '없음'; }
             var 장 = marketPhase(), 줄 = [];
             var et = etNowParts();
-            줄.push('[시세 확인] ' + new Date().toLocaleString('ko-KR') + ' · 판 ' + '2026.11.21f');
+            줄.push('[시세 확인] ' + new Date().toLocaleString('ko-KR') + ' · 판 ' + '2026.11.24c');
             줄.push('장: ' + 장.type + ' · 뉴욕 ' + et.date + ' ' + Math.floor(et.m / 60) + ':' + ('0' + (et.m % 60)).slice(-2) + ' · 키움 연결(kiwoomAlive): ' + kiwoomAlive + ' · 데이터 PC 웹뷰: ' + !!(window.chrome && window.chrome.webview) + ' · 정지구간(staticSnapDay): ' + (staticSnapDay() || '없음'));
             var r = 시세확인_기록.관심;
             줄.push('Worker 데이터센터(colo): ' + (시세확인_기록.colo || '?'));
@@ -21818,8 +21981,13 @@
             패널전환예약(panelIdx, newTicker);
         }
         // 패널 종목 바꾸기 (콤보박스·관심종목 단추 공통): 0.8초 뒤 전환 · 3.5초 안전 시간
+        // 차트에 띄울 종목: 바꾸는 중(0.8초 대기)이면 바뀔 종목 · 아니면 패널 종목
+        //   (예전엔 콤보박스 값을 썼는데, 목록에 없는 종목이면 브라우저가 다른 항목을 골라 엉뚱한 종목 차트가 뜸 → USO 칸에 NVDA 차트)
+        var 패널_전환대기 = {};
+        function 패널_차트종목(i) { return 패널_전환대기[i] || panelTickers[i]; }
         function 패널전환예약(panelIdx, newTicker) {
             clearTimeout(switchTimers[panelIdx]);
+            패널_전환대기[panelIdx] = newTicker;
             showPanelOverlay(panelIdx, newTicker + ' 데이터 수신 중...');
 
             switchTimers[panelIdx] = setTimeout(function () {
@@ -21842,6 +22010,7 @@
         }
 
         function executePanelSwitch(panelIdx, newTicker) {
+            delete 패널_전환대기[panelIdx];
             panelTickers[panelIdx] = newTicker;
             saveLS(LS_PANELS, panelTickers);
             격자_설정저장예약();
@@ -22392,6 +22561,7 @@
             //   → 데이터 기준 시각이 더 최신인 쪽을 표시 (오래된 값이 최신 값을 덮어쓰지 않음)
             if (d.옵션출처 !== 'CBOE') {
                 var 키움시각 = 옵션_윈폼기준시각(d);
+                d.오래됨 = !!키움시각 && Date.now() - 키움시각 > 옵션_오래됨ms;   // 4일 넘게 지난 윈폼 값 → 빨간 경고 (주말·연휴 금요일 자료는 정상)
                 if (키움시각) { 옵션_키움시각[d.ticker] = 키움시각; 옵션_키움만기[d.ticker] = d.expiry || ''; }
                 var 보관 = 옵션_CBOE값[d.ticker];
                 if (보관 && 옵션_표시출처[d.ticker] === 'CBOE' && ((보관.당일우선 && 옵션_당일유효(보관.expiry)) || !키움시각 || 키움시각 <= 옵션_CBOE기준(보관))) {
@@ -22436,6 +22606,15 @@
         var 옵션_표시출처 = {};     // 종목 → 지금 화면에 보이는 출처 ('윈폼' | 'CBOE')
         var 옵션_CBOE받음 = {};     // 종목 → CBOE 를 마지막으로 받은 시각(ms) (적용 여부와 관계없이)
         var 옵션_월수 = {};         // 종목 → 마지막 Worker 응답 (금요일 만기 + 월·수 만기 extras)
+        var 옵션_오래됨ms = 4 * 86400000;   // 윈폼 옵션 값이 이보다 오래되면 "옵션 자료 오래됨" (금요일 마감 자료를 연휴 월요일까지는 정상으로 봄)
+        var 옵션_받기실패 = {};     // 종목 → Worker 옵션 받기가 마지막에 실패했는가 (오래됨 표시에 함께 표시)
+        // 오래된 윈폼 값을 보고 있는 패널의 시각 글자만 다시 그림 (받기 실패 여부 반영)
+        function 옵션_오래됨갱신(t) {
+            var i = panelTickers.indexOf(t), d = i >= 0 && panelDataStore[i];
+            if (!d || !d.오래됨 || d.옵션출처 === 'CBOE') return;
+            var el = document.getElementById('p' + i + '-update-time'), 기준 = new Date(옵션_윈폼기준시각(d) + 9 * 3600000);
+            if (el) el.textContent = '(옵션 자료 오래됨 · ' + (기준.getUTCMonth() + 1) + '월 ' + 기준.getUTCDate() + '일 자료' + (옵션_받기실패[t] ? ' · 새 자료 받기 실패' : '') + ')';
+        }
         // 당일 만기가 아직 유효한가: 만기일 = 오늘(ET) 이고 정규장 마감(16:00, 조기 폐장 13:00) 전
         function 옵션_당일유효(만기) { var t = etNowParts(); return !!만기 && 만기 === t.date && t.m < 정규장마감분(t.date); }
 
@@ -22601,7 +22780,7 @@
                 isMarketOpen: 장.type === 'REG', sessionLabel: 장.type === 'REG' ? '실시간' : 장.label || '장마감',
                 dte: dte, dteLabel: dteLabel, trendText: 옵션_추세문구(change),
                 updatedAt: 지금.getFullYear() + '-' + 두(지금.getMonth() + 1) + '-' + 두(지금.getDate()) + ' ' + 두(지금.getHours()) + ':' + 두(지금.getMinutes()) + ':' + 두(지금.getSeconds()),
-                옵션출처: 'CBOE', cboeET: cboeET, 만기: v.expiry, 당일우선: !!v.당일우선, 옵션전체: v.strikes || [] }, 계산);
+                옵션출처: 'CBOE', 출처이름: /^Yahoo/i.test(v.source || '') ? '야후' : 'CBOE', cboeET: cboeET, 만기: v.expiry, 당일우선: !!v.당일우선, 옵션전체: v.strikes || [] }, 계산);
             옵션_CBOE적용[ticker] = 옵션_CBOE적용[ticker] && 옵션_CBOE값[ticker] === v ? 옵션_CBOE적용[ticker] : Date.now();
             옵션_CBOE값[ticker] = v;
             p.updatedAtMs = 옵션_CBOE기준(v);
@@ -22631,8 +22810,8 @@
                 받기(기본 + (만기 ? '&e=' + 만기 : ''))
                     .then(function (v) { return (만기 && v && v.error && !v.strikes) ? 받기(기본) : v; })   // 그 만기가 CBOE 에 없으면 이번 주 만기
                     .then(function (v) {
-                        if (!v || v.error || !v.strikes) { 디버그('옵션' + t, '[' + t + '] CBOE 옵션 조회 실패: ' + ((v && v.error) || '응답 없음')); 옵션_재시도[t] = Date.now() + 60000; return; }
-                        옵션_재시도[t] = 0; 옵션_CBOE받음[t] = Date.now();
+                        if (!v || v.error || !v.strikes) { 디버그('옵션' + t, '[' + t + '] Worker 옵션 조회 실패: ' + ((v && v.error) || '응답 없음')); 옵션_재시도[t] = Date.now() + 60000; 옵션_받기실패[t] = true; 옵션_오래됨갱신(t); return; }
+                        옵션_재시도[t] = 0; 옵션_CBOE받음[t] = Date.now(); 옵션_받기실패[t] = false;
                         if (panelTickers.indexOf(t) < 0) return;
                         옵션_월수[t] = v;
                         // ★ 오늘이 월·수 만기일이면 그 당일 만기를 우선 (매매 판단·결과 출력에 사용)
@@ -22643,7 +22822,7 @@
                         옵션_CBOE적용하기(t, v);
                         옵션_월수표시(panelTickers.indexOf(t));
                     })
-                    .catch(function (e) { 옵션_재시도[t] = Date.now() + 60000; console.warn('[옵션] CBOE 조회 실패', t, e); })   // 실패하면 1분 뒤 다시
+                    .catch(function (e) { 옵션_재시도[t] = Date.now() + 60000; 옵션_받기실패[t] = true; 옵션_오래됨갱신(t); console.warn('[옵션] Worker 옵션 조회 실패', t, e); })   // 실패하면 1분 뒤 다시
                     .then(function () { 옵션_요청중[t] = false; });
             });
         }
@@ -22899,7 +23078,9 @@
             var dteEl = document.getElementById(p + 'dte'); if (dteEl && d.dteLabel) { var 별 = !!dteEl.querySelector('.oi-star'); dteEl.textContent = '옵션만기 : ' + d.dteLabel; if (별) 옵션_기준표시(panel, true); }
             var oit = document.getElementById(p + 'oi-title'); if (oit) { oit.textContent = (d.ticker || panelTickers[panel]) + ' 옵션 체인'; }
             var timeEl = document.getElementById(p + 'update-time');
-            if (timeEl && d.옵션출처 === 'CBOE') timeEl.textContent = marketPhase().type === 'REG' ? '(CBOE 15분 지연 · ' + (d.cboeET || '') + ' 기준)' : '(CBOE · ' + 레벨_월일(구간_기대날짜()) + ' 마감 자료)';
+            if (timeEl) { timeEl.style.color = ''; timeEl.title = ''; }
+            if (timeEl && d.옵션출처 === 'CBOE') { var 이름 = d.출처이름 || 'CBOE'; timeEl.textContent = marketPhase().type === 'REG' ? '(' + 이름 + ' 15분 지연 · ' + (d.cboeET || '') + ' 기준)' : '(' + 이름 + ' · ' + 레벨_월일(구간_기대날짜()) + ' 마감 자료)'; }
+            else if (timeEl && d.오래됨) { var 기준 = new Date(옵션_윈폼기준시각(d) + 9 * 3600000); timeEl.textContent = '(옵션 자료 오래됨 · ' + (기준.getUTCMonth() + 1) + '월 ' + 기준.getUTCDate() + '일 자료' + (옵션_받기실패[d.ticker] ? ' · 새 자료 받기 실패' : '') + ')'; timeEl.style.color = '#ff6b6b'; timeEl.title = '4일 넘게 지난 옵션 자료입니다. 지지·저항·MaxPain 값을 믿지 마세요.'; }
             else if (timeEl && d.updatedAt) { var rawTime = d.updatedAt; if (rawTime.length >= 16) timeEl.textContent = '(' + (d.옵션출처 === '야후' ? '15분 지연 · ' : '') + '최신 갱신 : ' + rawTime.substring(5, 7) + '월 ' + rawTime.substring(8, 10) + '일 ' + rawTime.substring(11, 16) + ')'; }
             var badgeElem = document.getElementById(p + 'market-badge'); if (badgeElem) { badgeElem.style.display = d.isMarketOpen === false ? 'inline-block' : 'none'; }
             if (d.score !== undefined) {
@@ -23453,7 +23634,7 @@
             var 지수 = /^(QQQ|SPY|IWM|DIA|SPX)$/.test(종목);
             var 한쪽최대 = price * 0.06, lo = price, hi = price;
             function 넣기(v) { v = Number(v) || 0; if (!(v > 0)) return; if (v < price && price - v <= 한쪽최대) lo = Math.min(lo, v); if (v > price && v - price <= 한쪽최대) hi = Math.max(hi, v); }
-            [d.support1, d.support2, d.resistance1, d.maxPain].forEach(넣기);
+            [d.support1, d.support2, d.resistance1, d.resistance2, d.maxPain].forEach(넣기);   // 2차 지지·저항도 ±6% 안이면 범위에 넣음 (가까운 저항2가 끝에 붙던 문제)
             if (Number(d.support1) > 0 && Number(d.support1) < price - 한쪽최대) lo = price - 한쪽최대;   // 1차 지지가 6% 밖이면 그쪽 끝까지
             if (Number(d.resistance1) > price + 한쪽최대) hi = price + 한쪽최대;
             if (고저) { 넣기(고저.L); 넣기(고저.H); }
@@ -23617,6 +23798,16 @@
             });
             nodes = 합친.sort(function (a, b) { return a.val - b.val; });
             nodes.forEach(function (n) { n.밖 = n.val < minV ? -1 : n.val > maxV ? 1 : 0; });
+            // 막대 범위 밖(끝에 붙는) 레벨이 한쪽에 2개 이상이면 한 덩어리로 합쳐 한 번만 표시 (세 줄로 쌓이던 문제)
+            //   순서 = 현재가에 가까운 것부터 · 각 값은 원래 색 유지
+            [-1, 1].forEach(function (쪽) {
+                var g = nodes.filter(function (n) { return n.밖 === 쪽; });
+                if (g.length < 2) return;
+                g.sort(function (a, b) { return 쪽 < 0 ? b.val - a.val : a.val - b.val; });
+                nodes = nodes.filter(function (n) { return n.밖 !== 쪽; });
+                nodes.push({ key: 'grp' + 쪽, val: g[0].val, 밖: 쪽, color: g[0].color, glow: g[0].glow, 묶음: g, label: g.map(function (x) { return x.label; }).join(' · ') });
+            });
+            nodes.sort(function (a, b) { return a.val - b.val; });
             var nodePcts = nodes.map(function (n) { return pct(n.val); });
 
             nodes.forEach(function (n, i) {
@@ -23627,7 +23818,7 @@
                     width: dotSz + 'px', height: dotSz + 'px', borderRadius: '50%', boxSizing: 'border-box',
                     background: n.밖 ? '#07070c' : n.color, border: n.밖 ? '2px solid ' + n.color : 'none', boxShadow: '0 0 5px ' + n.glow,
                 });
-                if (n.밖) dot.title = n.label + ' ' + n.val.toFixed(2) + ' (막대 범위 밖 · ' + (n.밖 < 0 ? '아래' : '위') + ')';
+                if (n.밖) dot.title = (n.묶음 ? n.묶음.map(function (x) { return x.label + ' ' + x.val.toFixed(2); }).join('\n') : n.label + ' ' + n.val.toFixed(2)) + '\n(막대 범위 밖 · ' + (n.밖 < 0 ? '아래' : '위') + ')';
                 host.appendChild(dot);
             });
             // 범위 밖 레벨이 있는 쪽 막대 끝에 물결(≈) 표시
@@ -23665,7 +23856,9 @@
                     position: 'absolute', zIndex: '7', top: (PRICE_Y + off) + 'px', left: lp + '%', transform: 끌기,
                     fontSize: '9.5px', fontWeight: 'bold', color: nodeClr, whiteSpace: 'nowrap', textAlign: 'center'
                 });
-                prEl.textContent = (n.밖 < 0 ? '◀ ' : '') + n.val.toFixed(1) + (n.밖 > 0 ? ' ▶' : '');
+                var 짧은이름 = function (t) { return String(t).replace(/옵션 /g, ''); };
+                if (n.묶음) prEl.innerHTML = (n.밖 < 0 ? '◀ ' : '') + n.묶음.map(function (x) { return '<span style="color:' + x.color + '">' + x.val.toFixed(1) + '</span>'; }).join('·') + (n.밖 > 0 ? ' ▶' : '');
+                else prEl.textContent = (n.밖 < 0 ? '◀ ' : '') + n.val.toFixed(1) + (n.밖 > 0 ? ' ▶' : '');
                 host.appendChild(prEl);
 
                 var nmEl = mkEl({
@@ -23673,7 +23866,8 @@
                     fontSize: '9px', fontWeight: 'bold', color: nodeClr, whiteSpace: 'nowrap', textAlign: 'center',
                     textShadow: '0 0 3px rgba(0,0,0,0.8)'
                 });
-                nmEl.textContent = n.label;
+                if (n.묶음) nmEl.innerHTML = n.묶음.map(function (x) { return '<span style="color:' + x.color + '">' + 짧은이름(x.label) + '</span>'; }).join('·');
+                else nmEl.textContent = n.label;
                 host.appendChild(nmEl);
 
                 var totalTargetRate = ((n.val - price) / price) * 100;   // 지금 가격 대비 (L·H·VWAP·아래 목록과 같은 기준)
@@ -23684,7 +23878,10 @@
                     fontSize: '8.5px', fontWeight: 'bold', color: nodeClr, whiteSpace: 'nowrap', textAlign: 'center',
                     textShadow: '0 0 3px rgba(0,0,0,0.8)'
                 });
-                pctEl.textContent = '(' + signStr + totalTargetRate.toFixed(2) + '%)';
+                if (n.묶음) {   // 묶음: 가장 가까운 값 ~ 가장 먼 값
+                    var 끝값 = n.묶음[n.묶음.length - 1].val, 끝률 = (끝값 - price) / price * 100;
+                    pctEl.textContent = '(' + signStr + totalTargetRate.toFixed(2) + '% ~ ' + (끝률 > 0 ? '+' : '') + 끝률.toFixed(2) + '%)';
+                } else pctEl.textContent = '(' + signStr + totalTargetRate.toFixed(2) + '%)';
                 host.appendChild(pctEl);
             });
             // 당일 매물대 최대 (회색 ◆)
@@ -24048,13 +24245,13 @@
         //     화면 밖 선은 위/아래 끝에 ▲/▼ 가격 · 자동 범위는 캔들만 기준 (선 때문에 캔들이 작아지지 않음)
         //   - 차트마다 [표시 ▾] 로 항목 켜기/끄기 · 보이는 캔들 수 저장 (대시보드1 = 이 기기 / 대시보드2 = 윈폼 설정 파일)
         // ════════════════════════════════════════════════════════
-        var 키움 = { 윈폼: 윈폼창(), 판정: 윈폼창() ? null : false, 기능: [], 연결: null, 요청번호: 0, 구독글: '', 받은시각: 0, 도구실패: false };
+        var 키움 = { 윈폼: 윈폼창(), 판정: 윈폼창() ? null : false, 기능: [], 연결: null, 요청번호: Date.now(), 구독글: '', 받은시각: 0, 도구실패: false };
         var K차트 = {};
         var 키움_LWC주소 = 'https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js';
         var 키움_LWC약속 = null;
         var 키움_분봉표 = { '1': '1분', '3': '3분', '5': '5분', '10': '10분', '15': '15분', '30': '30분', '60': '1시간', 'D': '일봉' };
         var 키움_봉초표 = { '1': 60, '3': 180, '5': 300, '10': 600, '15': 900, '30': 1800, '60': 3600, 'D': 86400 };
-        var 키움_표시항목 = [['sr1', '지지·저항 가까운 1개씩'], ['sr2', '지지·저항 2번째'], ['sr3', '지지·저항 3번째'], ['plan', '매매 신호·보유'], ['vwap', 'VWAP'], ['vp', '매물대'], ['zone', '반등·막힘 구간'], ['opt', '옵션 (MaxPain·콜벽·풋벽)'], ['pc', '전일 종가'], ['hh', 격자모드 ? '최고·최저가 (보이는 구간)' : '최고가 (보이는 구간)'], ['news', '뉴스 ▼'], ['pj', '판정 레이블 (마지막 캔들 위)']];
+        var 키움_표시항목 = [['sr1', '지지·저항 가까운 1개씩'], ['sr2', '지지·저항 2번째'], ['sr3', '지지·저항 3번째'], ['plan', '매매 신호·보유'], ['vwap', 'VWAP'], ['vp', '매물대'], ['zone', '반등·막힘 구간'], ['opt', '옵션 (MaxPain·콜벽·풋벽)'], ['pc', '전일 종가'], ['hh', 격자모드 ? '최고·최저가 (보이는 구간)' : '최고가 (보이는 구간)'], ['news', '뉴스 ▼'], ['pj', '판정 레이블 (마지막 캔들 위)'], ['wk', '튄 꼬리 숨기기 (장외 이상 체결)']].concat(격자모드 ? [['tl', '체결 목록 (가격·수량)'], ['op', '옵션 물량 (가까운 만기 · 체결 목록 옆)']] : []);
         var 키움_우선 = { plan: 0, sr: 1, sr1: 1, sr2: 1, sr3: 1, vwap: 2, vp: 3, zone: 4, opt: 5, pc: 6 };
         var 키움_기본개수 = 격자모드 ? 90 : 120;
         var 키움설정키 = 격자모드 ? 'sz_grid_kchart' : 'sz_kchart';
@@ -24075,12 +24272,13 @@
         // 대시보드2 기본 표시: 핵심 선만 (지지·저항·진입/손절/목표·VWAP·뉴스) → 나머지는 [표시 ▾] 에서 켬
         // [추천] = 겹치는 선을 뺀 핵심만 (매물대·구간·옵션·전일 종가는 지지·저항 이름에 이미 합쳐져 나옴) · 손대지 않은 차트의 기본값
         //   대시보드1 = 지지·저항 2개씩 (판정은 결론 박스가 있어 끔) · 대시보드2 = 1개씩 + 판정 레이블
-        var 키움_추천 = 격자모드 ? { sr1: 1, sr2: 0, sr3: 0, plan: 1, vwap: 1, vp: 0, zone: 0, opt: 0, pc: 0, hh: 1, news: 1, pj: 1 }
-                                 : { sr1: 1, sr2: 1, sr3: 0, plan: 1, vwap: 1, vp: 0, zone: 0, opt: 0, pc: 0, hh: 1, news: 1, pj: 0 };
+        var 키움_추천 = 격자모드 ? { sr1: 1, sr2: 0, sr3: 0, plan: 1, vwap: 1, vp: 0, zone: 0, opt: 0, pc: 0, hh: 1, news: 1, pj: 1, wk: 1, tl: 1, op: 1 }
+                                 : { sr1: 1, sr2: 1, sr3: 0, plan: 1, vwap: 1, vp: 0, zone: 0, opt: 0, pc: 0, hh: 1, news: 1, pj: 0, wk: 1 };
         function 키움_표시켬(i, k) {
             var 표 = 키움설정_칸(i).표시, v = 표[k];
             if (v === undefined && /^sr[123]$/.test(k) && 표.sr === false) return false;   // 예전 '지지·저항(1~3차)' 끔 설정 이어받기
-            if (v === undefined && k === 'pj') return !!격자모드;   // 판정 레이블: 대시보드2 기본 켬 · 대시보드1 은 결론 박스가 있어 끔
+            if (v === undefined && k === 'pj') return !!격자모드;
+            if (v === undefined && k === 'tl') return !!격자모드;   // 체결 목록: 대시보드2 기본 켬   // 판정 레이블: 대시보드2 기본 켬 · 대시보드1 은 결론 박스가 있어 끔
             if (v === undefined) return !!키움_추천[k];
             return v !== false;
         }
@@ -24214,6 +24412,9 @@
             if (m && m.종류 === '다시맞춤') { 키움차트_모두재요청(); return; }   // 창을 내렸다 올림 (가려진 동안 데이터 PC 가 실시간 자료를 보내지 않음)
             if (typeof m === 'string') { try { m = JSON.parse(m); } catch (e) { return; } }
             if (!m || typeof m !== 'object' || !m.종류) return;
+            if (m.종류 === '서버쓰기') { try { if (window.거울_쓰기) window.거울_쓰기(m); } catch (e) { } return; }   // 서버 대신 이 PC 자료
+            if (m.종류 === '계좌') { m.받은 = Date.now(); window.키움계좌 = m; try { if (window.보유_새로) window.보유_새로(); } catch (e) { } return; }   // 키움 계좌 (이 PC 화면 전용)
+            if (m.종류 === '계좌원본') { m.받은 = Date.now(); window.키움원본 = m; try { if (window.키움원본_새로) window.키움원본_새로(); } catch (e) { } return; }   // 키움 계좌 원본 (테스트)
             키움.받은시각 = Date.now();
             if (m.종류 === '인사응답') {
                 var 전 = 키움차트_사용();
@@ -24230,6 +24431,7 @@
             } else if (m.종류 === '다시') 키움차트_모두재요청();   // 창을 다시 열었을 때 (숨긴 동안 빠진 봉 채우기)
             else if (m.종류 === '차트데이터') 키움차트_데이터(m);
             else if (m.종류 === '틱') (m.목록 || []).forEach(키움차트_틱);
+            else if (m.종류 === '체결목록') 체결목록_받기(m.목록 || {});
             else if (m.종류 === '수급') 수급_받음(m.목록 || {});
             else if (m.종류 === '시장흐름') 시장흐름_받음(m.값);
             else if (m.종류 === 'AI진행' || m.종류 === 'AI결과' || m.종류 === 'AI오류') { if (window.AI_받기) window.AI_받기(m); }
@@ -24247,9 +24449,14 @@
         function 수급_켬() { return 격자모드 && !!(window.chrome && window.chrome.webview); }
         function 수급_받음(목록) {
             var 지금 = Date.now();
-            Object.keys(목록).forEach(function (t) { var x = 목록[t]; if (x) { x.at = 지금; 키움_수급[t] = x; } });
+            Object.keys(목록).forEach(function (t) { var x = 목록[t]; if (x) { x.at = 지금; 키움_수급[t] = x; 수급_이력넣기(t, x); } });
+            if (격자모드) Object.keys(K차트).forEach(function (i) {   // 판정 레이블 둘째 줄이 바뀐 차트만 이름표 다시 그림
+                var st = K차트[i]; if (!st || st.닫힘 || !목록[st.종목] || !키움_표시켬(st.i, 'pj')) return;
+                var 둘 = 종목수급_판정(st.종목), 키 = 둘 ? 둘.키 : '';
+                if (키 !== (st._수급2 || '')) 키움차트_라벨예약(st);
+            });
             if (수급_그림타) return;   // 이미 그리기 예약됨 → 그때 최신 값으로 한 번만
-            수급_그림타 = setTimeout(function () { 수급_그림타 = 0; 멈춤_재기('수급 상자', function () { Object.keys(K차트).forEach(function (i) { var st = K차트[i]; if (st && !st.닫힘) 수급_그리기(st); }); }); }, 500);
+            수급_그림타 = setTimeout(function () { 수급_그림타 = 0; 멈춤_재기('수급 상자', function () { Object.keys(K차트).forEach(function (i) { var st = K차트[i]; if (st && !st.닫힘) { 수급_그리기(st); if (st.체결목 && st.체결목.length) 체결목록_그리기(st); } }); }); }, 500);
         }
         var 수급_그림타 = 0;
         setInterval(function () { if (!수급_켬()) return; Object.keys(K차트).forEach(function (i) { var st = K차트[i]; if (st && !st.닫힘 && st.상자.querySelector('.kc-sg')) 수급_그리기(st); }); }, 3000);   // 윈폼이 멈추면 15초 뒤 숨김
@@ -24360,17 +24567,32 @@
             var st = K차트[i]; if (!st) return;
             delete K차트[i];
             st.닫힘 = true;
-            clearTimeout(st.요청타이머); clearTimeout(st.재시도); clearTimeout(st.개수타이머);
+            clearTimeout(st.요청타이머); clearTimeout(st.재시도); clearTimeout(st.개수타이머); clearTimeout(st.체결타);
             try { if (st.chart) st.chart.remove(); } catch (e) { }
             키움_구독보내기();
         }
         function 키움차트_모두다시() {
             패널들().forEach(function (i) {
                 if (패널_숨김(i) || !panelTickers[i] || 패널구성_접힘('chart')) return;
-                var 선택 = document.getElementById('ticker-select-' + i), t = (선택 && 선택.value) || panelTickers[i];
+                var t = 패널_차트종목(i);
                 currentChartTicker[i] = t; updateChartWidget(i, t);
             });
         }
+        // 지킴이: 키움 차트 종목이 패널 종목과 다르면 (바꾸는 중이 아닐 때) 패널 종목으로 다시 엶
+        setInterval(function () {
+            try {
+                if (!키움차트_사용() || 패널구성_접힘('chart')) return;
+                Object.keys(K차트).forEach(function (k) {
+                    var i = Number(k), st = K차트[k], 맞음 = panelTickers[i];
+                    if (!st || st.닫힘 || !맞음 || 패널_전환대기[i] || switchLocked[i] || 패널_숨김(i)) return;
+                    if (String(st.종목 || '').toUpperCase() === String(맞음).toUpperCase()) { st._다름 = 0; return; }
+                    st._다름 = (st._다름 || 0) + 1;
+                    if (st._다름 < 2) return;   // 두 번 연속(약 6초) 다를 때만
+                    console.warn('[키움 차트] ' + (i + 1) + '번 칸 차트 종목(' + st.종목 + ')이 패널 종목(' + 맞음 + ')과 달라 다시 엶');
+                    currentChartTicker[i] = 맞음; updateChartWidget(i, 맞음);
+                });
+            } catch (e) { }
+        }, 3000);
         function 키움차트_글(st, 글) {
             var el = st.상자 && st.상자.querySelector('.kc-msg'); if (!el) return;
             el.textContent = 글 || ''; el.style.display = 글 ? '' : 'none';
@@ -24500,37 +24722,82 @@
             });
         }
 
-        // ── 이상 꼬리 보정 (메인 윈폼 차트 chart.html 과 같은 규칙) ──
-        //   주변 봉 변동폭(중앙값)의 8배 이상이면서 가격의 1% 이상 튀어나온 꼬리 + 앞뒤 3개 봉의 몸통은 제자리 → 몸통 끝까지 깎음
-        //   최근 2개 봉은 판정 안 함 (진행 중 · 직전) · 분봉만
-        var 키움보정_배수 = 8, 키움보정_최소비율 = 1.0, 키움보정_주변봉 = 10, 키움보정_제외봉 = 2;
-        function 키움보정_중앙값(arr) { if (!arr.length) return 0; var a = arr.slice().sort(function (x, y) { return x - y; }), m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; }
-        function 키움보정_원고(b) { return b.원고가 !== undefined ? b.원고가 : b.h; }
-        function 키움보정_원저(b) { return b.원저가 !== undefined ? b.원저가 : b.l; }
-        function 키움보정_봉판정(봉, i) {
-            var n = 봉.length, b = 봉[i];
-            if (!b || i > n - 1 - 키움보정_제외봉) return false;
-            var 폭 = [];
-            for (var k = Math.max(0, i - 키움보정_주변봉); k <= Math.min(n - 1, i + 키움보정_주변봉); k++) if (k !== i) 폭.push(키움보정_원고(봉[k]) - 키움보정_원저(봉[k]));
-            var 기준폭 = 키움보정_중앙값(폭), 몸위 = Math.max(b.o, b.c), 몸아래 = Math.min(b.o, b.c);
-            var 한도 = Math.max(기준폭 * 키움보정_배수, 몸위 * 키움보정_최소비율 / 100);
-            var 원고 = 키움보정_원고(b), 원저 = 키움보정_원저(b), 새고 = 원고, 새저 = 원저;
-            function 주변(조건) { var 수 = 0; for (var k = Math.max(0, i - 3); k <= Math.min(n - 1, i + 3); k++) if (k !== i && 조건(봉[k])) 수++; return 수; }
-            var 아래꼬리 = 몸아래 - 원저;
-            if (아래꼬리 > 한도) { var 선1 = 원저 + 아래꼬리 * 0.5; if (주변(function (x) { return Math.min(x.o, x.c) < 선1; }) === 0) 새저 = 몸아래; }
-            var 위꼬리 = 원고 - 몸위;
-            if (위꼬리 > 한도) { var 선2 = 원고 - 위꼬리 * 0.5; if (주변(function (x) { return Math.max(x.o, x.c) > 선2; }) === 0) 새고 = 몸위; }
-            var 바뀜 = 새고 !== b.h || 새저 !== b.l;
-            if (새고 !== 원고) { b.원고가 = 원고; b.h = 새고; } else if (b.원고가 !== undefined) { b.h = 원고; delete b.원고가; }
-            if (새저 !== 원저) { b.원저가 = 원저; b.l = 새저; } else if (b.원저가 !== undefined) { b.l = 원저; delete b.원저가; }
-            return 바뀜;
+        // ── 이상 꼬리 보정 ──
+        //   꼬리가 [주변 봉 변동폭(중앙값) × 배수] 이상이면서 [가격 × 최소비율] 이상 튀어나옴 + 앞뒤 3개 봉의 몸통은 제자리 → 몸통 끝까지 깎음
+        //   정규장 = 보정 안 함 (원래 값 그대로) / 프리·애프터·오버나이트 = 4배 · 0.3% (얇은 시장의 동떨어진 체결)
+        //   최근 2개 봉은 판정 안 함 (진행 중 · 직전) · 분봉만 · 차트 [표시] → '튄 꼬리 숨기기' 끄면 원래 고가·저가 그대로
+        var 키움보정_배수 = 8, 키움보정_최소비율 = 1.0, 키움보정_장외배수 = 4, 키움보정_장외최소비율 = 0.3, 키움보정_주변봉 = 10, 키움보정_제외봉 = 2;
+        function 키움보정_정규장(t) {   // 봉 시각 = 뉴욕 시각을 그대로 초로 (UTC 처럼 읽음)
+            var d = new Date(t * 1000), 요 = d.getUTCDay(), 분 = d.getUTCHours() * 60 + d.getUTCMinutes();
+            return 요 >= 1 && 요 <= 5 && 분 >= 570 && 분 < 960;
         }
-        function 키움보정_전체(st) { if (st.일봉) return; for (var i = 0; i < st.봉.length; i++) 키움보정_봉판정(st.봉, i); }
+        function 키움보정_중앙값(arr) { if (!arr.length) return 0; var a = arr.slice().sort(function (x, y) { return x - y; }), m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; }
+        var 키움보정_칸 = { o: '원시가', h: '원고가', l: '원저가', c: '원종가' };
+        function 키움보정_원(b, k) { var m = 키움보정_칸[k]; return b[m] !== undefined ? b[m] : b[k]; }   // 보정 전 원래 값
+        function 키움보정_원고(b) { return 키움보정_원(b, 'h'); }
+        function 키움보정_원저(b) { return 키움보정_원(b, 'l'); }
+        function 키움보정_넣기(b, k, v) {
+            var m = 키움보정_칸[k], 원 = 키움보정_원(b, k);
+            if (v !== 원) { if (b[m] === undefined) b[m] = 원; b[k] = v; }
+            else if (b[m] !== undefined) { b[k] = 원; delete b[m]; }
+        }
+        // 봉 하나 판정 (늘 원래 값에서 다시 계산 → 몇 번을 해도 같은 결과 · 끄면 원래대로)
+        //   정식 판정 (최근 2개 봉 앞): 앞뒤 이웃으로 판단
+        //     ① 몸통 튐: 시가(또는 종가)만 앞뒤와 동떨어짐 → 직전 봉 종가(또는 다음 봉 시가)로
+        //     ② 꼬리 튐: 꼬리 가운데 높이까지 몸통이 닿는 이웃이 앞뒤 5봉 중 30% 미만 → 몸통 끝까지
+        //        (같이 튄 봉 2~3개가 서로를 살려 주지 않음 · 가격이 정말 옮겨 가면 이웃이 많이 닿아서 그대로 둠)
+        //   임시 판정 (진행 중 봉 · 직전 봉): 앞쪽 이웃만 보고, 가격이 이미 꼬리 가운데보다 몸통 쪽으로 돌아와 있을 때만 꼬리를 깎음
+        //     (머물러 있으면 진짜 움직임일 수 있어 그대로) · 진행 중 봉의 종가는 절대 바꾸지 않음 · 봉 2개가 더 생기면 정식 판정으로 다시
+        function 키움보정_봉판정(봉, i, 끔) {
+            var n = 봉.length, b = 봉[i];
+            if (!b) return false;
+            var 전 = b.o + ',' + b.h + ',' + b.l + ',' + b.c;
+            var O = 키움보정_원(b, 'o'), H = 키움보정_원(b, 'h'), L = 키움보정_원(b, 'l'), C = 키움보정_원(b, 'c');
+            var 새O = O, 새H = H, 새L = L, 새C = C;
+            if (!끔) (function () {
+                var 임시 = i > n - 1 - 키움보정_제외봉;
+                var 정규 = 키움보정_정규장(b.t), 배수 = 정규 ? 키움보정_배수 : 키움보정_장외배수, 최소 = 정규 ? 키움보정_최소비율 : 키움보정_장외최소비율;
+                if (정규) return;   // 정규장 봉은 보정하지 않음 (원래 고가·저가·시가·종가 그대로)
+                var 폭 = [], 가까운 = [];
+                for (var k = Math.max(0, i - 키움보정_주변봉); k <= Math.min(n - 1, 임시 ? i - 1 : i + 키움보정_주변봉); k++) {
+                    if (k === i) continue;
+                    var x = 봉[k]; 폭.push(키움보정_원(x, 'h') - 키움보정_원(x, 'l'));
+                    if (Math.abs(k - i) <= 5) 가까운.push(x);
+                }
+                if (폭.length < 3 || 가까운.length < 2) return;
+                var 기준폭 = 키움보정_중앙값(폭);
+                var 한도 = Math.max(기준폭 * 배수, Math.max(O, C) * 최소 / 100);
+                function 닿음비(v, 여유) {
+                    var 수 = 0;
+                    가까운.forEach(function (x) { var o = 키움보정_원(x, 'o'), c = 키움보정_원(x, 'c'); if (v >= Math.min(o, c) - 여유 && v <= Math.max(o, c) + 여유) 수++; });
+                    return 수 / 가까운.length;
+                }
+                if (!임시) {   // ① 몸통 튐
+                    var 앞 = 봉[i - 1], 뒤 = 봉[i + 1], 여 = 한도 * 0.25;
+                    if (앞 && Math.abs(O - 앞.c) > 한도 && 닿음비(O, 여) < 0.3) 새O = 앞.c;
+                    if (뒤) {
+                        var 뒤시 = 키움보정_원(뒤, 'o');
+                        if (Math.abs(C - 뒤시) > 한도 && 닿음비(C, 여) < 0.3) 새C = 닿음비(뒤시, 여) >= 0.3 ? 뒤시 : (앞 ? 앞.c : 새O);
+                    }
+                }
+                var 몸위 = Math.max(새O, 새C), 몸아래 = Math.min(새O, 새C), 지금가 = 봉[n - 1].c;
+                var 위꼬리 = H - 몸위;   // ② 꼬리 튐
+                if (위꼬리 > 한도) { var 선2 = H - 위꼬리 * 0.5; if (닿음비(선2, 0) < 0.3 && (!임시 || 지금가 < 선2)) 새H = 몸위; }
+                var 아래꼬리 = 몸아래 - L;
+                if (아래꼬리 > 한도) { var 선1 = L + 아래꼬리 * 0.5; if (닿음비(선1, 0) < 0.3 && (!임시 || 지금가 > 선1)) 새L = 몸아래; }
+                새H = Math.max(새H, 몸위); 새L = Math.min(새L, 몸아래);
+            })();
+            키움보정_넣기(b, 'o', 새O); 키움보정_넣기(b, 'c', 새C); 키움보정_넣기(b, 'h', 새H); 키움보정_넣기(b, 'l', 새L);
+            return 전 !== b.o + ',' + b.h + ',' + b.l + ',' + b.c;
+        }
+        function 키움보정_끔(st) { return !키움_표시켬(st.i, 'wk'); }
+        function 키움보정_전체(st) { if (st.일봉) return; var 끔 = 키움보정_끔(st); for (var i = 0; i < st.봉.length; i++) 키움보정_봉판정(st.봉, i, 끔); }
         // 새 봉이 생길 때: 이제 판정 가능해진 봉 주변만 → 바뀌면 다시 그림
         function 키움보정_새봉(st) {
             if (st.일봉) return;
             var n = st.봉.length, 바뀜 = false;
-            for (var i = Math.max(0, n - 1 - 키움보정_제외봉 - 키움보정_주변봉); i <= n - 1 - 키움보정_제외봉; i++) if (키움보정_봉판정(st.봉, i)) 바뀜 = true;
+            var 끔 = 키움보정_끔(st);
+            for (var i = Math.max(0, n - 1 - 키움보정_제외봉 - 키움보정_주변봉); i <= n - 1; i++) if (키움보정_봉판정(st.봉, i, 끔)) 바뀜 = true;
             if (!바뀜) return;
             st.캔들.setData(st.봉.map(function (b) { return { time: b.t, open: b.o, high: b.h, low: b.l, close: b.c }; }));
             키움차트_VWAP계산(st);
@@ -24551,6 +24818,7 @@
         function 키움차트_데이터(m) {
             Object.keys(K차트).forEach(function (i) {
                 var st = K차트[i]; if (!st || st.번호 !== m.번호 || st.닫힘) return;
+                if ((m.종목 && String(m.종목).toUpperCase() !== String(st.종목 || '').toUpperCase()) || (m.분봉 && st.분봉 && String(m.분봉) !== String(st.분봉))) return;   // 다른 칸(또는 새로 고치기 전 페이지)의 늦은 응답
                 clearTimeout(st.요청타이머);
                 if (m.오류 || !Array.isArray(m.봉)) {
                     st.오류 = String(m.오류 || '데이터 없음');
@@ -24635,7 +24903,12 @@
             var c = +x.c, o = x.o > 0 ? +x.o : c, h = Math.max(x.h > 0 ? +x.h : c, c), l = Math.min(x.l > 0 ? +x.l : c, c), q = x.q > 0 ? +x.q : 0;
             var 새 = !b || t > b.t;
             if (새) { b = { t: t, o: o, h: Math.max(h, o), l: Math.min(l, o), c: c, v: q }; st.봉.push(b); }
-            else { if (h > b.h) b.h = h; if (l < b.l) b.l = l; b.c = c; b.v += q; }
+            else {
+                if (b.원고가 !== undefined) { if (h > b.원고가) b.원고가 = h; } else if (h > b.h) b.h = h;   // 깎아 둔 봉이면 원래 고가만 넓힘 (표시는 판정이 정함)
+                if (b.원저가 !== undefined) { if (l < b.원저가) b.원저가 = l; } else if (l < b.l) b.l = l;
+                b.c = c; if (b.원종가 !== undefined) delete b.원종가; b.v += q;
+                if (b.c > b.h) b.h = b.c; if (b.c < b.l) b.l = b.c;
+            }
             if (st.일봉) {   // 일봉: 키움 당일 시·고·저·누적거래량 그대로 (봉이 찌그러지지 않게)
                 if (새 && x.do > 0) b.o = +x.do;
                 if (x.dh > 0 && x.dh > b.h) b.h = +x.dh;
@@ -24658,6 +24931,184 @@
             Object.keys(K차트).forEach(function (k) { var b = K차트[k] && K차트[k].상자; if (b && !K차트[k].닫힘) 최 = Math.max(최, b.clientWidth * b.clientHeight); });
             return 최 > 0 && 내 >= 최 * 0.8;
         }
+        // ════════════════════════════════════════════════════════
+        // ★ 대시보드2 체결 목록: 차트 귀퉁이에 최근 체결 (가격 · 수량) 최대 20줄 · 맨 위 = 최신 · 매수 빨강 / 매도 파랑
+        //   맨 위 줄: 초당 체결 수 (최근 5초) · ⇄ = 네 귀퉁이 차례로 이동 (차트별로 기억) · 큰 체결(평균의 5배 이상) 굵게
+        //   [표시 ▾] → '체결 목록' 으로 켜고 끔 · 그리기 간격은 속도 설정([실시간]·[보통]·[절약])을 따름
+        // ════════════════════════════════════════════════════════
+        var 체결목록_위치이름 = ['오른쪽 아래', '왼쪽 아래', '왼쪽 위', '오른쪽 위'];
+        function 체결목록_받기(목록) {
+            var 지금 = Date.now();
+            Object.keys(K차트).forEach(function (i) {
+                var st = K차트[i]; if (!st || st.닫힘 || !st.종목) return;
+                var x = 목록[st.종목]; if (!x || !x.t || !x.t.length) return;
+                var 목 = st.체결목 || (st.체결목 = []), 평 = st.체결평균 || 0;
+                x.t.forEach(function (r) {   // r = [가격, 수량, 구분] (오래된 것 → 최신)
+                    var q = Number(r[1]) || 0;
+                    목.unshift({ p: Number(r[0]), q: q, s: Number(r[2]) || 0, 큰: 평 > 0 && q >= 평 * 5 && q >= 100 });
+                    평 = 평 > 0 ? 평 * 0.98 + q * 0.02 : q;
+                });
+                st.체결평균 = 평;
+                if (목.length > 20) 목.length = 20;
+                var 수 = st.체결수 || (st.체결수 = []); 수.push([지금, Number(x.n) || x.t.length]);
+                while (수.length && 지금 - 수[0][0] > 5000) 수.shift();
+                체결목록_예약(st);
+            });
+        }
+        function 체결목록_예약(st) {
+            if (st.체결타) return;
+            var 간격 = Math.max(150, 키움차트_그리기간격(st) || 0);
+            st.체결타 = setTimeout(function () { st.체결타 = 0; try { 멈춤_재기('체결 목록', function () { 체결목록_그리기(st); }); } catch (e) { } }, 간격);
+        }
+        function 체결목록_칸(st) {
+            var 칸 = st.상자 && st.상자.querySelector('.kc-tl');
+            if (칸 || !st.상자) return 칸;
+            칸 = document.createElement('div'); 칸.className = 'kc-tl';
+            칸.innerHTML = '<div class="kc-tl-h"><span class="kc-tl-r">─</span>' +
+                '<button type="button" class="kc-tl-mv" title="위치 바꾸기 (네 귀퉁이 차례로)">⇄</button></div><div class="kc-tl-b"></div><div class="kc-tl-q"></div>';
+            칸.querySelector('.kc-tl-h').addEventListener('click', function (e) {
+                var b = e.target.closest && e.target.closest('button'); if (!b) return;
+                e.stopPropagation();
+                var 설 = 키움설정_칸(st.i);
+                if (b.classList.contains('kc-tl-mv')) { 설.체결위치 = ((Number(설.체결위치) || 0) + 1) % 4; 칸.title = '체결 목록 · ' + 체결목록_위치이름[설.체결위치]; }
+                키움설정_저장(); 체결목록_그리기(st);
+            });
+            st.상자.appendChild(칸);
+            return 칸;
+        }
+        // 체결 목록을 그릴 때마다 옆의 옵션 상자도 위치·현재가를 맞춰 다시 그림
+        function 체결목록_그리기(st) { try { 체결목록_그리기0(st); } finally { try { 옵션상자_그리기(st); } catch (e) { } } }
+        function 체결목록_그리기0(st) {
+            if (!st || st.닫힘 || !st.chart || !st.상자) return;
+            var 켬 = 키움_표시켬(st.i, 'tl'), 있던 = st.상자.querySelector('.kc-tl');
+            if (!켬 || !st.체결목 || !st.체결목.length) { if (있던) 있던.style.display = 'none'; return; }
+            var 칸 = 체결목록_칸(st); 칸.style.display = '';
+            var 밝음 = false; try { var bg = 키움_색().bg || '', m = /#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(bg); 밝음 = m ? (parseInt(m[1], 16) * 0.3 + parseInt(m[2], 16) * 0.59 + parseInt(m[3], 16) * 0.11) > 150 : false; } catch (e) { }
+            var 꼴 = 밝음 ? 'light' : 'dark'; if (칸._꼴 !== 꼴) { 칸.classList.remove('light', 'dark'); 칸.classList.add(꼴); 칸._꼴 = 꼴; }
+            // 위치: 가격축 · 시간축을 피해서 귀퉁이에 붙임
+            var 오른 = 0, 아래 = 0;
+            try { 오른 = st.chart.priceScale('right').width() || 0; } catch (e) { }
+            try { 아래 = st.chart.timeScale().height() || 0; } catch (e) { }
+            var 위치 = Number(키움설정_칸(st.i).체결위치) || 0, 오른쪽 = 위치 === 0 || 위치 === 3, 아래쪽 = 위치 === 0 || 위치 === 1;
+            칸.style.left = 오른쪽 ? '' : '6px'; 칸.style.right = 오른쪽 ? (오른 + 4) + 'px' : '';
+            칸.style.top = 아래쪽 ? '' : '30px'; 칸.style.bottom = 아래쪽 ? (아래 + 4) + 'px' : '';
+            // 줄 수: 20줄 고정 (15·20 고르는 버튼 없앰) · 차트가 작으면 들어가는 만큼만
+            var 고른 = 20;
+            // 들어갈 높이 = 차트 높이 − 시간축 − 위아래 여백 − 맨 위 줄 − 잔량 칸 · 고른 줄 수가 안 들어가면 줄 높이를 줄여서(최소 11px) 맞춤
+            var 높이 = st.상자.clientHeight || 300, 쓸높이 = 높이 - 아래 - (아래쪽 ? 10 : 34) - 24 - 54 - 10;
+            var 줄높이 = Math.max(11, Math.min(16.25, 쓸높이 / 고른)), 줄수 = Math.max(3, Math.min(고른, Math.floor(쓸높이 / 줄높이)));
+            var 몸칸 = 칸.querySelector('.kc-tl-b'), 글크기 = Math.max(9.5, Math.min(12.5, 줄높이 / 1.3));
+            if (몸칸._줄높이 !== 줄높이) { 몸칸.style.fontSize = 글크기.toFixed(1) + 'px'; 몸칸.style.lineHeight = 줄높이.toFixed(1) + 'px'; 몸칸._줄높이 = 줄높이; }
+            var 수 = st.체결수 || [], 합 = 0; 수.forEach(function (x) { 합 += x[1]; });
+            var 초 = 수.length ? Math.max(1, Math.min(5, (Date.now() - 수[0][0]) / 1000 + 0.05)) : 1;
+            var 속 = 칸.querySelector('.kc-tl-r'), 속글 = '초당 ' + (합 / 초 >= 10 ? Math.round(합 / 초) : (합 / 초).toFixed(1)) + '건';
+            if (속.textContent !== 속글) 속.textContent = 속글;
+            var 자리 = st.체결목[0] && st.체결목[0].p < 1 ? 4 : 2, h = '';
+            for (var k = 0; k < Math.min(줄수, st.체결목.length); k++) {
+                var r = st.체결목[k];
+                h += '<div class="' + (r.s > 0 ? 'b' : r.s < 0 ? 's' : 'm') + (r.큰 ? ' big' : '') + '"><span>' + r.p.toFixed(자리) + '</span><span>' + r.q.toLocaleString('en-US') + '</span></div>';
+            }
+            var 몸 = 칸.querySelector('.kc-tl-b'); if (몸._h !== h) { 몸.innerHTML = h; 몸._h = h; }
+            // 맨 아래: 호가 잔량 합계 (키움 영웅문처럼 왼쪽 매도 잔량 · 오른쪽 매수 잔량 · 천 단위 쉼표)
+            var 수 = 키움_수급[st.종목], 잔 = 칸.querySelector('.kc-tl-q'), qh = '';
+            if (수 && 수.b != null && Date.now() - (수.at || 0) < 15000)
+                qh = '<div class="qa' + (수.a > 수.b ? ' hi' : '') + '"><small>매도 잔량</small>' + Number(수.a || 0).toLocaleString('en-US') + '</div><div class="qb' + (수.b >= 수.a ? ' hi' : '') + '"><small>매수 잔량</small>' + Number(수.b || 0).toLocaleString('en-US') + '</div>';
+            if (잔._h !== qh) { 잔.innerHTML = qh; 잔._h = qh; 잔.style.display = qh ? '' : 'none'; }
+        }
+
+        // ════════════════════════════════════════════════════════
+        // ★ 대시보드2 옵션 상자 (체결 목록 옆 · 아래 맞춤)
+        //   - 자료: Worker /options?near=1 (야후, 15분 지연 · 아직 끝나지 않은 가장 가까운 만기 1개, 5분마다)
+        //   - 현재가 위 = 콜 OI 상위 4 행사가 (저항 쪽) · 현재가 아래 = 풋 OI 상위 4 행사가 (지지 쪽) · 행사가 높은 순
+        //   - 현재가 ±8% (지수 ETF ±3%) 안의 행사가만 · 수량은 K 표기 (크기 비교용)
+        //   - OI 가 없으면 거래량으로 (패널 계산 옵션_계산 과 같은 규칙) · 막대 = 보이는 8개 중 가장 큰 값 기준
+        //   - 체결 목록이 꺼져 있으면 그 귀퉁이를 혼자 씀 · 칸이 좁으면(폭 450px·높이 230px 미만) 숨김
+        // ════════════════════════════════════════════════════════
+        var 옵션상자_값 = {};          // 종목 → { at, v, mp, 실패at }
+        var 옵션상자_요청중 = {};
+        var 옵션상자_주기ms = 5 * 60000;
+        function 옵션상자_만기유효(만기) { var t = etNowParts(); return !!만기 && (만기 > t.date || (만기 === t.date && t.m < 정규장마감분(t.date))); }
+        function 옵션상자_받기(t) {
+            if (!t || 옵션상자_요청중[t] || !CLOSE_WORKER_URL || CLOSE_WORKER_URL.indexOf('YOUR-ACCOUNT') >= 0) return;
+            var x = 옵션상자_값[t], 지금 = Date.now();
+            if (x && x.v && 지금 - x.at < 옵션상자_주기ms && 옵션상자_만기유효(x.v.expiry)) return;   // 당일 만기가 끝나면(16:00 ET) 바로 다음 만기로
+            if (x && x.실패at && 지금 - x.실패at < 60000) return;                                        // 실패 → 1분 뒤 다시
+            옵션상자_요청중[t] = true;
+            var 실패 = function () { 옵션상자_값[t] = Object.assign(옵션상자_값[t] || {}, { 실패at: Date.now() }); };
+            fetch(CLOSE_WORKER_URL.replace(/\/+$/, '') + '/options?near=1&s=' + encodeURIComponent(t), { cache: 'no-store' })
+                .then(function (r) { return r.json(); })
+                .then(function (v) {
+                    if (!v || v.error || !v.strikes || !v.strikes.length) { 실패(); return; }
+                    var 계 = null; try { 계 = 옵션_계산(v.strikes, Number(v.price) || 0); } catch (e) { }
+                    옵션상자_값[t] = { at: Date.now(), v: v, mp: 계 ? 계.maxPain : 0 };
+                    Object.keys(K차트).forEach(function (i) { var st = K차트[i]; if (st && !st.닫힘 && st.종목 === t) { try { 옵션상자_그리기(st); } catch (e) { } } });
+                })
+                .catch(실패)
+                .then(function () { 옵션상자_요청중[t] = false; });
+        }
+        // 수량 표기: 1,000 미만 그대로 · 1,000 이상 소수 한 자리 K · 10만 이상 정수 K
+        function 옵션상자_K(n) { n = Math.round(n); return n < 1000 ? String(n) : n < 100000 ? (n / 1000).toFixed(1) + 'K' : Math.round(n / 1000) + 'K'; }
+        function 옵션상자_그리기(st) {
+            if (!st || st.닫힘 || !st.상자) return;
+            var 칸 = st.상자.querySelector('.kc-op');
+            function 숨김() { if (칸) 칸.style.display = 'none'; }
+            if (!격자모드 || !st.종목 || !키움_표시켬(st.i, 'op')) return 숨김();
+            if ((st.상자.clientWidth || 0) < 450 || (st.상자.clientHeight || 0) < 230) return 숨김();
+            옵션상자_받기(st.종목);
+            var x = 옵션상자_값[st.종목], v = x && x.v;
+            var 봉 = st.봉 && st.봉[st.봉.length - 1], price = 봉 && 봉.c > 0 ? +봉.c : (v ? Number(v.price) || 0 : 0);
+            if (!v || !옵션상자_만기유효(v.expiry) || !(price > 0)) return 숨김();
+            // 행사가 고르기: 위 = 콜 OI 큰 4개, 아래 = 풋 OI 큰 4개 → 행사가 높은 순
+            //   범위: 현재가 ±8% (지수 ETF ±3%) 안의 행사가만 — 월물 만기에 쌓인 아주 먼 행사가(990·130 등) 제외
+            var 범위 = /^(QQQ|SPY|IWM|DIA|SPX|NDX)$/.test(st.종목) ? 0.03 : 0.08;
+            var 위 = [], 아래 = [];
+            v.strikes.forEach(function (r) {
+                var k = Number(r.k); if (!(k > 0) || Math.abs(k - price) / price > 범위) return;
+                var c = Number(r.cOI) > 0 ? Number(r.cOI) : (Number(r.cVol) || 0), p = Number(r.pOI) > 0 ? Number(r.pOI) : (Number(r.pVol) || 0);
+                if (k > price && c > 0) 위.push({ k: k, n: c }); else if (k < price && p > 0) 아래.push({ k: k, n: p });
+            });
+            var 큰순 = function (a, b) { return b.n - a.n || a.k - b.k; }, 높은순 = function (a, b) { return b.k - a.k; };
+            위 = 위.sort(큰순).slice(0, 4).sort(높은순); 아래 = 아래.sort(큰순).slice(0, 4).sort(높은순);
+            if (!위.length && !아래.length) return 숨김();
+            var 최대 = 1, 콜최대 = 0, 풋최대 = 0;
+            위.forEach(function (r) { if (r.n > 최대) 최대 = r.n; if (r.n > 콜최대) 콜최대 = r.n; });
+            아래.forEach(function (r) { if (r.n > 최대) 최대 = r.n; if (r.n > 풋최대) 풋최대 = r.n; });
+            function 줄(r, 쪽, 가장) {
+                var 거리 = (r.k - price) / price * 100;   // 이 행사가까지 남은 % (현재가 기준)
+                return '<div class="kc-op-r ' + 쪽 + (r.n === 가장 ? ' top' : '') + '"><span class="k">' + (r.k % 1 ? r.k.toFixed(1) : r.k.toFixed(0)) + '</span>' +
+                    '<span class="d">(' + (거리 > 0 ? '+' : '−') + Math.abs(거리).toFixed(1) + '%)</span>' +
+                    '<span class="bar"><i style="width:' + Math.max(4, Math.round(r.n / 최대 * 100)) + '%"></i></span><span class="n">' + 옵션상자_K(r.n) + '</span></div>';
+            }
+            var ex = String(v.expiry).split('-'), 요일 = ['일', '월', '화', '수', '목', '금', '토'][new Date(Date.UTC(+ex[0], +ex[1] - 1, +ex[2])).getUTCDay()];
+            var 당일 = v.expiry === etNowParts().date;
+            var 머리 = (+ex[1]) + '/' + (+ex[2]) + ' ' + 요일 + (당일 ? ' 당일' : '') + (x.mp > 0 ? ' · MP ' + (x.mp % 1 ? x.mp.toFixed(1) : x.mp.toFixed(0)) : '');
+            var h = '<div class="kc-op-h">' + 머리 + '</div>' + 위.map(function (r) { return 줄(r, 'c', 콜최대); }).join('') +
+                '<div class="kc-op-now">' + price.toFixed(price < 1 ? 4 : 2) + '</div>' + 아래.map(function (r) { return 줄(r, 'p', 풋최대); }).join('');
+            if (!칸) { 칸 = document.createElement('div'); 칸.className = 'kc-op'; st.상자.appendChild(칸); }
+            칸.style.display = '';
+            var 밝음 = false; try { var bg = 키움_색().bg || '', m = /#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(bg); 밝음 = m ? (parseInt(m[1], 16) * 0.3 + parseInt(m[2], 16) * 0.59 + parseInt(m[3], 16) * 0.11) > 150 : false; } catch (e) { }
+            var 꼴 = 밝음 ? 'light' : 'dark'; if (칸._꼴 !== 꼴) { 칸.classList.remove('light', 'dark'); 칸.classList.add(꼴); 칸._꼴 = 꼴; }
+            if (칸._h !== h) { 칸.innerHTML = h; 칸._h = h; }
+            // 글자 크기·줄 높이: 체결 목록 본문과 같게 (체결 목록이 칸 높이에 맞춰 줄이면 같이 줄어듦) · 없으면 11px/14px
+            var tlb = st.상자.querySelector('.kc-tl .kc-tl-b'), 크 = tlb && tlb.style.fontSize ? tlb.style.fontSize : '11px', 줄높 = tlb && tlb.style.lineHeight ? tlb.style.lineHeight : '14px';
+            if (칸._크 !== 크 + 줄높) { 칸.style.fontSize = 크; 칸.style.lineHeight = 줄높; 칸._크 = 크 + 줄높; }
+            // 위치: 체결 목록과 같은 귀퉁이 · 체결 목록의 안쪽 옆 · 아래 끝 맞춤 (체결 목록이 꺼져 있으면 그 귀퉁이에 바로)
+            var 오른 = 0, 축 = 0;
+            try { 오른 = st.chart.priceScale('right').width() || 0; } catch (e) { }
+            try { 축 = st.chart.timeScale().height() || 0; } catch (e) { }
+            var 위치 = Number(키움설정_칸(st.i).체결위치) || 0, 오른쪽 = 위치 === 0 || 위치 === 3, 아래쪽 = 위치 === 0 || 위치 === 1;
+            var tl = st.상자.querySelector('.kc-tl'), tl보임 = !!(tl && tl.style.display !== 'none' && tl.offsetWidth);
+            var 옆 = tl보임 ? tl.offsetWidth + 4 : 0;
+            칸.style.left = 오른쪽 ? '' : (6 + 옆) + 'px'; 칸.style.right = 오른쪽 ? (오른 + 4 + 옆) + 'px' : '';
+            if (아래쪽) { 칸.style.top = ''; 칸.style.bottom = (축 + 4) + 'px'; }
+            else { 칸.style.bottom = ''; 칸.style.top = (tl보임 ? Math.max(30, 30 + tl.offsetHeight - 칸.offsetHeight) : 30) + 'px'; }
+        }
+        // 체결이 없을 때(장외·키움 없음)도 5초마다 맞춤 (같은 내용이면 다시 그리지 않음)
+        setInterval(function () {
+            if (!격자모드 || document.visibilityState === 'hidden') return;
+            Object.keys(K차트).forEach(function (i) { var st = K차트[i]; if (st && !st.닫힘) { try { 옵션상자_그리기(st); } catch (e) { } } });
+        }, 5000);
+
         function 키움차트_그리기간격(st) {
             if (!격자모드) return 250;
             var 표 = 격자속도표[격자속도] || 격자속도표.보통, 칸 = Number(st.i);
@@ -24670,6 +25121,10 @@
             if (a == null || !st.캔들 || st.닫힘) return;
             if (키움차트_쉼()) { st.밀림 = true; return; }
             st.틱그림 = Date.now();
+            if (!st.일봉) {
+                var 끔 = 키움보정_끔(st), n = st.봉.length;
+                for (var j = Math.max(0, n - 키움보정_제외봉); j < n; j++) if (키움보정_봉판정(st.봉, j, 끔) && j < a) a = j;
+            }
             for (var k = Math.max(0, a); k < st.봉.length; k++) { var b = st.봉[k]; try { st.캔들.update({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c }); st.거래량.update(키움_거래량점(b)); } catch (e) { } }
             if (!st.일봉 && st.vwap) { if (새) 키움차트_VWAP계산(st); else 키움차트_VWAP끝(st); }
             if (새) { 키움보정_새봉(st); 키움차트_뉴스(st, false); }
@@ -24911,25 +25366,88 @@
             후보 = 후보.filter(function (y) { return y >= 0 && y <= 끝 && !겹침(y); }).sort(function (a, b) { return Math.abs(a - 원) - Math.abs(b - 원); });
             if (후보.length) pj.style.top = Math.round(후보[0]) + 'px';
         }
+        // ── 종목 수급 판정 (판정 레이블 둘째 줄) ──
+        //   체결: 최근 1분 매수 비율 (60% 이상 = 매수 · 70% 이상 = 매수 강하게 · 반대도 같음 · 1분 체결량 100주 미만이면 판단 안 함)
+        //   호가: 1~3호가 잔량 배수 (1.5배 이상 · 2.5배 이상) + 30초 사이 잔량 변화 (매수 잔량↑·매도 잔량↓ 면 매수 쪽 한 칸)
+        //   단계: 체결·호가가 같은 쪽 = 중 (합이 크면 강) · 한쪽만 = 약 · 엇갈리거나 둘 다 없음 = 중립
+        //   시장: QQQ(또는 SPY) 최근 3분이 오르고 관심종목 매수 우위 종목이 더 많으면 ▲ · 반대면 ▼ · 그 밖 ─
+        //   판정은 30초 넘게 이어져야 바뀜 (깜빡임 방지) · 참고용 (확률 판단 · 매매 신호 아님)
+        var 수급_이력 = {}, 종목수급_기억 = {};
+        function 수급_이력넣기(t, x) {
+            if (x.b3 == null) return;
+            var 지금 = Date.now(), 이 = 수급_이력[t] || (수급_이력[t] = []);
+            이.push({ t: 지금, b3: +x.b3, a3: +x.a3 });
+            while (이.length && 지금 - 이[0].t > 35000) 이.shift();
+        }
+        function 종목수급_유지(키, 값) {   // 값이 30초 넘게 이어져야 바꿈 (처음은 바로)
+            var 기 = 종목수급_기억[키], 지금 = Date.now();
+            if (!기) { 종목수급_기억[키] = { v: 값, 후: null, 후때: 0 }; return 값; }
+            if (기.v === 값) { 기.후 = null; return 기.v; }
+            if (기.후 !== 값) { 기.후 = 값; 기.후때 = 지금; }
+            else if (지금 - 기.후때 >= 30000) { 기.v = 값; 기.후 = null; }
+            return 기.v;
+        }
+        function 종목수급_판정(t) {
+            var x = 키움_수급[t]; if (!x || Date.now() - (x.at || 0) > 15000) return null;
+            var 팁 = [];
+            // 체결
+            var 체 = 0, m = x.m != null ? +x.m : null, n = +x.n || 0;
+            if (m != null && n >= 100) { 체 = m >= 0.7 ? 2 : m >= 0.6 ? 1 : m <= 0.3 ? -2 : m <= 0.4 ? -1 : 0; }
+            팁.push('체결: 최근 1분 매수 ' + (m == null ? '─' : Math.round(m * 100) + '%') + ' · 1분 체결량 ' + n.toLocaleString('en-US') + (m != null && n < 100 ? ' · 너무 적어 판단 안 함' : ''));
+            // 호가 (1~3호가 · 없으면 10호가 합계)
+            var 호 = 0, 삼 = x.b3 != null && x.a3 != null, b = 삼 ? +x.b3 : +x.b, a = 삼 ? +x.a3 : +x.a, 문 = 삼 ? [1.5, 2.5] : [1.3, 2];
+            if (b > 0 && a > 0 && !(x.h > 10)) {
+                var 배 = b / a; 호 = 배 >= 문[1] ? 2 : 배 >= 문[0] ? 1 : 배 <= 1 / 문[1] ? -2 : 배 <= 1 / 문[0] ? -1 : 0;
+                팁.push((삼 ? '1~3호가' : '10호가') + ' 잔량: 매수 ' + b.toLocaleString('en-US') + ' · 매도 ' + a.toLocaleString('en-US') + ' (' + (배 >= 1 ? '매수 ' + 배.toFixed(1) : '매도 ' + (1 / 배).toFixed(1)) + '배)');
+                var 이 = 수급_이력[t];
+                if (삼 && 이 && 이.length && Date.now() - 이[0].t >= 20000) {
+                    var 옛 = 이[0], db = b - 옛.b3, da = a - 옛.a3, 평 = (b + a + 옛.b3 + 옛.a3) / 4;
+                    if (평 > 0) {
+                        var s = (db - da) / 평, 변 = s >= 0.5 ? 1 : s <= -0.5 ? -1 : 0;
+                        팁.push('30초 잔량 변화: 매수 ' + (db >= 0 ? '+' : '') + db.toLocaleString('en-US') + ' · 매도 ' + (da >= 0 ? '+' : '') + da.toLocaleString('en-US'));
+                        if (변 && (호 === 0 || Math.sign(호) === 변)) 호 = Math.max(-2, Math.min(2, 호 + 변));
+                    }
+                }
+            } else 팁.push('호가 잔량: ─');
+            var 쪽 = 0, 단 = '';
+            if (체 && 호 && Math.sign(체) === Math.sign(호)) { 쪽 = Math.sign(체); 단 = Math.abs(체) + Math.abs(호) >= 3 ? '강' : '중'; }
+            else if ((체 && !호) || (호 && !체)) { 쪽 = Math.sign(체 || 호); 단 = '약'; }
+            var 수글 = 종목수급_유지(t + '|q', 쪽 > 0 ? '매수 ' + 단 : 쪽 < 0 ? '매도 ' + 단 : '중립');
+            // 시장
+            var 지 = 지수상태(t), v = 시장흐름_값(), 시 = 0;
+            if (지.p != null && v) { var B = v.b || 0, D = v.d || 0; if (지.반 === 'up' && B > D) 시 = 1; else if (지.반 === 'dn' && D > B) 시 = -1; }
+            팁.push('시장: ' + 지.글 + (v ? ' · 관심종목 매수 우위 ' + (v.b || 0) + '개 · 매도 우위 ' + (v.d || 0) + '개' : ''));
+            var 시글 = 종목수급_유지(t + '|m', 시 > 0 ? '▲' : 시 < 0 ? '▼' : '─');
+            var 반 = /^매수 강/.test(수글) ? 'q-b3' : /^매수 중/.test(수글) ? 'q-b2' : /^매수/.test(수글) ? 'q-b1' : /^매도 강/.test(수글) ? 'q-s3' : /^매도 중/.test(수글) ? 'q-s2' : /^매도/.test(수글) ? 'q-s1' : 'q-n';
+            var 시반 = 시글 === '▲' ? 'm-up' : 시글 === '▼' ? 'm-dn' : 'm-fl';
+            return {
+                키: 수글 + '|' + 시글,
+                html: '<span class="' + 반 + '">' + 수글 + '</span><i> · </i><span class="' + 시반 + '">시장 ' + 시글 + '</span>',
+                팁: '종목 수급 ' + 수글 + ' · 시장 ' + 시글 + ' (30초 넘게 이어져야 바뀜 · 참고용)\n' + 팁.join('\n') + '\n(' + new Date().toTimeString().slice(0, 8) + ' 기준)'
+            };
+        }
         // ── 판정 레이블: 마지막 캔들 고가 조금 위 (위가 모자라면 저가 아래) · 캔들을 따라 오르내림 · 마지막 캔들이 화면 밖이면 오른쪽 끝에 붙임
         //   판정이 바뀌면 4초 깜빡임 · 마우스를 올리면 지지·저항·횟수·이유 · [표시 ▾] 의 '판정 레이블' 로 켜고 끔
         function 키움차트_판정글(st, 판, C) {
             if (!키움_표시켬(st.i, 'pj') || st.일봉 || !st.봉.length || panelTickers[st.i] !== st.종목) return '';
             var s = RT[st.i], p = s && s.ticker === st.종목 ? s.판정 : null;
-            if (!p || p.t !== st.종목) return '';
+            var 둘 = 격자모드 ? 종목수급_판정(st.종목) : null, 단독 = false;   // 둘째 줄: 종목 수급 · 시장
+            st._수급2 = 둘 ? 둘.키 : '';
+            if (!p || p.t !== st.종목) { if (!둘) return ''; p = { 글: '', 쪽: 'fl', 풀이: [], 깜빡까지: 0 }; 단독 = true; }
             // 마지막 캔들 오른쪽에 왼쪽 정렬 (앞 캔들을 가리지 않게) · 고가보다 조금 더 위
             var ts = st.chart.timeScale(), b = st.봉[st.봉.length - 1], x = ts.timeToCoordinate(b.t), r = ts.getVisibleLogicalRange && ts.getVisibleLogicalRange();
             var 칸폭 = r ? 판.width / Math.max(1, r.to - r.from) : 6;
             var 밖 = x == null || x > 판.width - 4 || x < 0;
             if (밖) x = 판.width - 6; else x = x + Math.max(3, 칸폭 / 2) + 3;
-            var yH = st.캔들.priceToCoordinate(b.h), yL = st.캔들.priceToCoordinate(b.l), 높 = 18;
+            var yH = st.캔들.priceToCoordinate(b.h), yL = st.캔들.priceToCoordinate(b.l), 높 = 둘 && !단독 ? 34 : 18;
             if (yH == null || !isFinite(yH)) { yH = 판.height / 2; yL = yH; }
             var 아래 = yH - 높 - 14 < 2, y = 아래 ? (yL == null ? yH : yL) + 14 : yH - 높 - 14;
             y = Math.max(2, Math.min(판.height - 높 - 2, y));
             var 깜빡 = p.깜빡까지 > Date.now();
             if (깜빡 && !st.판정깜빡타이머) st.판정깜빡타이머 = setTimeout(function () { st.판정깜빡타이머 = null; st.상자.querySelector('.kc-lb')._h = ''; 키움차트_라벨예약(st); }, p.깜빡까지 - Date.now() + 100);
-            var 글 = p.글 + (p.꼬리 ? ' · ' + p.꼬리 : '');
-            var 팁 = (p.풀이 || []).join('\n').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+            var 글 = 단독 ? '' : p.글 + (p.꼬리 ? ' · ' + p.꼬리 : '');
+            if (둘) 글 += '<div class="pj2' + (단독 ? ' solo' : '') + '">' + 둘.html + '</div>';
+            var 팁 = (p.풀이 || []).concat(둘 ? [(단독 ? '' : '\n') + 둘.팁] : []).join('\n').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
             return '<div class="kc-pj pj-' + p.쪽 + (아래 ? ' below' : '') + (밖 ? ' pin' : '') + (깜빡 ? ' blink' : '') + (C.밝음 ? ' light' : '') + '" style="left:' + Math.round(x) + 'px;top:' + Math.round(y) + 'px" title="' + 팁 + '">' + 글 + '</div>';
         }
         // ── 최고가 (윈폼 차트와 같게): 보이는 봉 중 최고가 가로선 + '최고 399.33 (-0.52%, 10/09 03:12)' · 최고가 봉이 오른쪽 절반이면 왼쪽에, 아니면 오른쪽에 ──
@@ -25158,7 +25676,11 @@
             var 입 = document.querySelector('#kc-pop[data-i="' + i + '"] input[data-f="개수"]'); if (입 && document.activeElement !== 입) 입.value = n;
             if (!저장안함) 키움설정_저장();
         }
-        function 키움차트_설정반영(i) { var st = K차트[i]; if (!st || !st.캔들) return; 키움차트_선갱신(st, true); 키움차트_뉴스(st, true); }
+        function 키움차트_설정반영(i) {
+            var st = K차트[i]; if (!st || !st.캔들) return;
+            var 끔 = 키움보정_끔(st);
+            if (st._꼬리끔 !== 끔) { st._꼬리끔 = 끔; if (!st.일봉 && st.봉.length) { 키움보정_전체(st); 키움차트_전부그리기(st, false); } }   // '튄 꼬리 숨기기' 바뀜 → 다시 그림
+            키움차트_선갱신(st, true); 키움차트_뉴스(st, true); try { 체결목록_그리기(st); } catch (e) { } }
         document.addEventListener('click', function (e) {
             var b = e.target.closest && e.target.closest('.kc-opt');
             if (b) { e.stopPropagation(); var i = Number(b.getAttribute('data-i')), p = document.getElementById('kc-pop'); if (p && p.getAttribute('data-i') === String(i)) 키움_창닫기(); else 키움_창열기(i, b); return; }
@@ -28948,7 +29470,7 @@
             if (cw && !document.getElementById('kr-view')) {
                 var v = document.createElement('div'); v.className = 'kr-view'; v.id = 'kr-view';
                 function 카드(id, 제목, 작은, 넓게) { return '<div class="kr-card' + (넓게 ? ' kr-wide' : '') + '"><h4><span id="' + id + '-h">' + 제목 + '</span> <small id="' + id + '-t">' + (작은 || '') + '</small></h4><div id="' + id + '"></div></div>'; }
-                v.innerHTML = 글자바HTML('kr') + '<div class="kr-tabs" id="kr-tabs">' + 탭목록.map(function (t) { return '<button type="button" data-t="' + t + '">' + t + '</button>'; }).join('') + '<div class="sz-brief" id="kr-brief"></div><span class="kr-stat" id="kr-stat"></span><span class="sz-ver">판 2026.11.21f</span></div>' +
+                v.innerHTML = 글자바HTML('kr') + '<div class="kr-tabs" id="kr-tabs">' + 탭목록.map(function (t) { return '<button type="button" data-t="' + t + '">' + t + '</button>'; }).join('') + '<div class="sz-brief" id="kr-brief"></div><span class="kr-stat" id="kr-stat"></span><span class="sz-ver">판 2026.12.22a</span></div>' +
                     '<div class="kr-two" id="kr-two">' +
                     '<div class="kr-pane" data-t="시장">' +
                         카드('kr-pj', '오늘 장 판정', '', 1) +
@@ -28960,7 +29482,7 @@
                         카드('kr-fx', '환율', '원/달러 · 엔 · 위안 · 유로', 1) +
                     '</div>' +
                     '<div class="kr-pane" data-t="종목"><div class="kr-card"><h4>관심 20종목 <small id="kr-tbl-t"></small><span class="kr-sort" id="kr-sort"></span></h4><div class="kr-bsum" id="kr-bsum"></div><div id="kr-tbl"></div></div></div>' +
-                    '<div class="kr-pane" data-t="신호">' + 카드('kr-sigm', '시장 신호', '코스피·코스닥 일봉 · 업종·테마 연속 강세', 1) + 카드('kr-sigb', '매수 쪽 신호', '') + 카드('kr-sigs', '매도 쪽 신호', '') + 카드('kr-fz', '화면 멈춤 기록', '0.4초 넘게 화면이 멈춘 때 · 그때 보던 화면 · 깜빡이던 곳 · 직전 알림', 1) + '</div>' +
+                    '<div class="kr-pane" data-t="신호">' + 카드('kr-sigm', '시장 신호', '코스피·코스닥 일봉 · 업종·테마 연속 강세', 1) + 카드('kr-sigb', '매수 쪽 신호', '') + 카드('kr-sigs', '매도 쪽 신호', '') + 카드('kr-fz', '화면 멈춤 기록', '0.4초 넘게 화면이 멈춘 때 · 그때 보던 화면 · 깜빡이던 곳 · 직전 알림', 1) + 카드('kr-tch', '터치 진단', '화면은 움직이는데 터치가 안 될 때 원인 찾기 · 터치가 도착했는지 · 얼마나 늦게 처리됐는지 · 끝나지 않은 터치', 1) + '</div>' +
                     '<div class="kr-pane" data-t="뉴스"><div class="kr-card kr-wide kr-nsearch"><h4>뉴스 검색 <small>단어 · 종목 이름 · 기간</small><span class="kr-nfs">글자 <button type="button" data-fs="-1">가−</button><b id="kr-nfs-v" class="kr-nfs-v">보통</b><button type="button" data-fs="1">가+</button></span></h4><form class="kr-nq" id="kr-nq"><input name="q" placeholder="예: 삼성전자, 반도체, 금리" autocomplete="off"><select name="d"><option value="1">하루</option><option value="3">3일</option><option value="7" selected>1주</option><option value="30">한 달</option></select><button type="submit">검색</button></form><div class="kr-nqr" id="kr-nqr"></div><div id="kr-nsr"></div></div>' + 카드('kr-nwm', '시장 주요 뉴스', '국내 시세 · 3분마다') + 카드('kr-nws', '관심 종목 뉴스', '') + '</div>' +
 
                     '</div>';
@@ -28968,6 +29490,7 @@
                 v.querySelector('#kr-tabs').addEventListener('click', function (e) { var b = e.target.closest('button[data-t]'); if (b && /^(보유|계산기)$/.test(b.getAttribute('data-t'))) { 창열기(b.getAttribute('data-t')); return; } if (b) 국탭바꾸기(b.getAttribute('data-t')); });
                 v.querySelector('#kr-sort').addEventListener('click', function (e) { var b = e.target.closest('button[data-s]'); if (b) { 상태.정렬 = b.getAttribute('data-s'); 저장('sz_kr_sort', 상태.정렬); 종목그리기(); } });
                 v.querySelector('#kr-nws').addEventListener('click', function (e) { var b = e.target.closest('button[data-nf]'); if (b) { 상태.뉴스필터 = b.getAttribute('data-nf'); 뉴스(); } });
+                v.querySelector('#kr-tch').addEventListener('click', function (e) { if (e.target.closest('button[data-a="tchclr"]')) { 터치_지우기(); 터치그리기(document.getElementById('kr-tch')); } });
                 v.querySelector('#kr-fz').addEventListener('click', function (e) { if (e.target.closest('button[data-a="fzclr"]')) { 멈춤.목록 = []; 저장(멈춤.키, []); 멈춤그리기(document.getElementById('kr-fz')); } });
                 v.querySelector('#kr-nq').addEventListener('submit', function (e) { e.preventDefault(); var f = e.target; 뉴스검색(f.q.value, f.d.value); });
                 v.querySelector('#kr-nsr').addEventListener('click', function (e) { var b = e.target.closest('button[data-a="nclr"]'); if (b) { 상태.뉴스검색 = null; var f = document.getElementById('kr-nq'); if (f) f.q.value = ''; 뉴스검색그리기(); } });
@@ -29173,7 +29696,7 @@
         // ── 그리기 ──
         function 그리기() {
             try { 맨위(); 상태표시(); 탭적용(); } catch (e) { console.warn('[국장]', e); }
-            var 탭 = 지금탭(), 할일 = 탭 === '시장' ? [판정, 흐름, 수급, 주도, 업종, 테마, 환율] : 탭 === '종목' ? [종목그리기] : 탭 === '신호' ? [신호, function 멈춤칸() { 멈춤그리기(document.getElementById('kr-fz')); }] : 탭 === '뉴스' ? [뉴스] : 탭 === '계산기' ? [function 국장계산기() { 계산기('kr'); }] : [보유];
+            var 탭 = 지금탭(), 할일 = 탭 === '시장' ? [판정, 흐름, 수급, 주도, 업종, 테마, 환율] : 탭 === '종목' ? [종목그리기] : 탭 === '신호' ? [신호, function 멈춤칸() { 멈춤그리기(document.getElementById('kr-fz')); }, function 터치칸() { 터치그리기(document.getElementById('kr-tch')); }] : 탭 === '뉴스' ? [뉴스] : 탭 === '계산기' ? [function 국장계산기() { 계산기('kr'); }] : [보유];
             할일.forEach(function (f) { try { f(); } catch (e) { console.warn('[국장]', f.name, e); } });
         }
         function 세션글(v) {
@@ -29842,6 +30365,130 @@
         }
         function 보유칸들() { return [찾기('sz-hold')].filter(Boolean); }
         function 보유다시() { 보유칸들().forEach(function (el) { el._h = ''; }); 보유(); }
+        // ── 키움 계좌 (데이터 PC 화면에서만 · 이 PC 프로그램이 실시간 통로로 보냄 · 서버에는 없음) ──
+        // ── 키움 계좌 원본 (테스트 · 데이터 PC 화면에서만): 키움이 돌려준 응답 그대로 · 3초마다 · '보유' 창 맨 위 ──
+        var 키움원본_이름표 = {"ust21070":{"이름":"미국주식 원장잔고확인","항목":{"stex_tp":"거래소구분","crnc_code":"통화코드","tot_evlt_amt":"총평가금액","tot_prch_amt":"총매입금액","tot_pl_amt":"총손익금액","tot_pl_rt":"총손익률","tdy_book_amt":"당일장부금액","tdy_pl_amt":"당일손익금액","tdy_pl_rt":"당일손익률","tot_evlt_amt_krw":"총평가금액(원화)","tot_prch_amt_krw":"총매입금액(원화)","tot_pl_amt_krw":"총손익금액(원화)","tdy_book_amt_krw":"당일장부금액(원화)","tdy_pl_amt_krw":"당일손익금액(원화)","result_list":"종목별잔고리스트","stex_nm":"거래소명","stk_cd":"종목코드","frgn_stk_nm":"해외종목명","qty":"보유수량","poss_qty":"소지수량","sell_alowq":"매도가능수량","pred_cntr_sellq":"전일체결매도수량","pred_cntr_buyq":"전일체결매수수량","tdy_cntr_sellq":"당일체결매도수량","tdy_cntr_buyq":"당일체결매수수량","frgn_stk_book_uv":"해외종목장부단가","now_pric":"현재가","evlt_amt":"평가금액","pl_amt":"손익금액","pl_rt":"손익률","evlt_amt_krw":"평가금액(원화)","pl_amt_krw":"손익금액(원화)","natn_nm":"국가명","exch_rate":"환율","frgn_stk_book_uv_krw":"해외종목장부단가(원화)","now_pric_krw":"현재가(원화)","frgn_stk_book_amt":"해외종목장부금액","frgn_stk_book_amt_krw":"해외종목장부금액(원화)"}},"ust21170":{"이름":"미국주식 당일 종목별 실현손익","항목":{"crnc_code":"통화코드","tot_evlt_amt":"총평가금액","tot_prch_amt":"총매입금액","tot_pl_amt":"총손익금액","tot_pl_rt":"총손익률","tdy_pl_amt":"당일손익금액","prsm_aseta_krw":"추정자산(원화)","result_list":"종목별손익리스트","stex_nm":"거래소명","stk_cd":"종목코드","frgn_stk_nm":"해외종목명","evlt_pl_amt":"평가손익금액","evlt_pl_rt":"평가손익률","prch_uv":"매입단가","poss_qty":"소지수량","sell_alowq":"매도가능수량","now_pric":"현재가","prch_amt":"매입금액","evlt_amt":"평가금액","prch_exrt":"매입환율","sell_exrt":"매도환율","krw_chg_dfrn_pl_amt":"원화환산차손익금액","krw_chg_pl_amt":"원화환산손익금액","evlt_amt_cmsn":"평가금액수수료","evlt_amt_tax":"평가금액세금","natn_nm":"국가명"}},"ust21160":{"이름":"미국주식 예수금 상세","항목":{"won_entr":"원화예수금","won_dfr_amt":"원화이연금액","won_etc_loana":"원화기타대출금","krw_ord_set_amt":"원화주문설정금액","usd_exch_rate":"달러환율","d0_setl_dt":"D0결제일자","d0_won_conv_alow_ch":"D0원화환산가능금액","d0_usd_fx_entr":"D0달러외화예수금","d1_setl_dt":"D1결제일자","d1_won_conv_alow_ch":"D1원화환산가능금액","d1_usd_fx_entr":"D1달러외화예수금","d1_usd_exct_amt":"D1달러정산금액","d1_usd_buy_excta":"D1달러매수정산금액","d1_usd_sell_excta":"D1달러매도정산금액","d2_setl_dt":"D2결제일자","d2_won_conv_alow_ch":"D2원화환산가능금액","d2_usd_fx_entr":"D2달러외화예수금","d2_usd_exct_amt":"D2달러정산금액","d2_usd_buy_excta":"D2달러매수정산금액","d2_usd_sell_excta":"D2달러매도정산금액","d3_setl_dt":"D3결제일자","d3_won_conv_alow_ch":"D3원화환산가능금액","d3_usd_fx_entr":"D3달러외화예수금","d3_usd_exct_amt":"D3달러정산금액","d3_usd_buy_excta":"D3달러매수정산금액","d3_usd_sell_excta":"D3달러매도정산금액","d4_setl_dt":"D4결제일자","d4_won_conv_alow_ch":"D4원화환산가능금액","d4_usd_fx_entr":"D4달러외화예수금","d4_usd_exct_amt":"D4달러정산금액","d4_usd_buy_excta":"D4달러매수정산금액","d4_usd_sell_excta":"D4달러매도정산금액"}},"ust21120":{"이름":"통화별 예수금 및 증권 평가금현황","항목":{"won_entr":"원화예수금","aset_evlt_amt":"자산평가금액","result_list":"통화별평가리스트","crnc_code":"통화코드","fx_entr":"외화예수금","evlt_amt":"평가금액","crnc_rt":"통화환율","chg_entr":"환산예수금","chg_evlt_amt":"환산평가금액","evlt_amt_wght":"평가금액비중"}},"ust21121":{"이름":"해외증권 원장 평가금액현황","항목":{"natn_nm":"국가명","stex_nm":"거래소명","crnc_code":"통화코드","crnc_nm":"통화명","evlt_amt":"평가금액","chg_evlt_amt":"환산평가금액","pl_rt":"손익률","pl_amt":"손익금액","chg_profit_amt":"환산손익금액","evlt_amt_wght":"평가금액비중"}},"ust21050":{"이름":"미국주식 원장 미체결","항목":{"ord_cntr_tp":"주문체결구분","ord_no":"주문번호","orig_ord_no":"원주문번호","frgn_ord_id":"해외주문ID","stex_nm":"거래소명","crnc_code":"통화코드","stk_cd":"종목코드","frgn_stk_nm":"해외종목명","frgn_trde_tp":"해외거래구분","frgn_trde_nm":"해외거래구분명","slby_tp":"매도매수구분","slby_tp_nm":"매도매수구분명","ord_qty":"주문수량","ord_uv":"주문단가","stop_pric":"스톱가","cntr_qty":"체결수량","cntr_uv":"체결단가","mdfy_qty":"정정수량","mdfy_uv":"정정단가","cncl_qty":"취소수량","ord_remnq":"주문잔량","ord_time":"주문시간","ord_resp_time":"주문응답시간","ord_stat":"주문상태","rsrv_tp":"예약구분","natn_nm":"국가명"}},"ust21630":{"이름":"미국주식 당일 실현손익","항목":{"tot_tdy_pl_amt":"총당일손익금액","tot_tdy_pl_amt_krw":"총당일손익금액(원화)","result_list":"당일실현손익리스트","stex_nm":"거래소명","stk_cd":"종목코드","stk_nm":"종목명","crnc_code":"통화코드","cntr_sellq":"체결매도수량","avg_buy_uv":"평균매수단가","cntr_sella":"체결매도금액","tdy_pl_amt":"당일손익금액","pl_rt":"손익률","cmsn":"수수료","altx":"제세금","exch_rate":"환율","natn_nm":"국가명"}},"ust21510":{"이름":"미국주식 당일 주문체결 확인","항목":{"ord_no":"주문번호","orig_ord_no":"원주문번호","stex_nm":"거래소명","crnc_code":"통화코드","stk_cd":"종목코드","frgn_stk_nm":"해외종목명","frgn_trde_tp":"해외거래구분","frgn_trde_nm":"해외거래구분명","slby_tp":"매도매수구분","slby_tp_nm":"매도매수구분명","ord_qty":"주문수량","ord_uv":"주문단가","stop_pric":"스톱가","cntr_qty":"체결수량","cntr_uv":"체결단가","cnfm_qty":"확인수량","ord_remnq":"주문잔량","ord_time":"주문시간","ord_resp_time":"주문응답시간","ord_stat":"주문상태","rsrv_tp":"예약구분","natn_nm":"국가명","cntr_time":"체결시간"}},"ust21150":{"이름":"미국주식 일별 주문체결내역","항목":{"ord_no":"주문번호","crnc_code":"통화코드","stk_cd":"종목코드","isin_code":"ISIN코드","frgn_trde_tp":"해외거래구분","ord_qty":"주문수량","cntr_qty":"체결수량","mdfy_qty":"정정수량","cncl_qty":"취소수량","frgn_msg_code":"해외메시지코드","rsrv_tp":"예약구분","oppo_trde_tp_nm":"반대매매구분명","comm_ord_tp_nm":"공통주문구분명","ord_time":"주문시간","crnc_nm":"통화명","stex_nm":"거래소명","frgn_stk_nm":"해외종목명","slby_tp_nm":"매도수구분명","ord_uv":"주문단가","stop_pric":"스톱가","cntr_uv":"체결단가","mdfy_uv":"정정단가","ord_remnq":"주문잔량","ord_stat_nm":"주문상태명","text1":"텍스트1","inpt_chnl_tp":"입력채널구분","ord_resp_time":"주문응답시간","cntr_time":"체결시간"}},"ust21100":{"이름":"미국주식 거래내역","항목":{"acnt_print":"계좌표시","sell_sum":"매도합계","buy_sum":"매수합계","result_list":"거래내역리스트","deal_dt":"거래일자","deal_kind_nm":"거래종류명","rmrk_nm":"비고명","deal_amt":"거래금액","tax_tot_amt":"제세금합계금액","exct_amt":"정산금액","uncl_ocr":"미청산잔고","fc_uncl_ocr":"외화미청산잔고","entra_remn":"위탁잔고","deal_no":"거래번호","stk_nm":"종목명","deal_qty":"거래수량","fc_deal_tax":"외화거래세금","frgn_pay_txam":"해외지급세금","rpym_sum":"상환합계","fc_rpym_sum":"외화상환합계","fc_entra":"외화예수금","mdia_nm":"매체명","orig_deal_no":"원거래번호","stk_cd":"종목코드","uv_exrt":"적용환율","fc_cmsn":"외화수수료","fc_exct_amt":"외화정산금액","dly_sum":"입출금합계","fc_dly_sum":"외화입출금합계","vlbl_nowrm":"실물현재잔고","isin_code":"ISIN코드","stex_nm":"거래소명","fc_deal_amt":"외화거래금액","wrkr_id":"처리자ID","proc_brch":"처리지점","proc_time":"처리시간","crnc_code":"통화코드"}},"ust21180":{"이름":"미국주식 기간별 주문내역","항목":{"ord_dt":"주문일자","ord_no":"주문번호","crnc_code":"통화코드","stk_cd":"종목코드","trde_tp":"거래구분","ord_qty":"주문수량","cntr_qty":"체결수량","mdfy_qty":"정정수량","cncl_qty":"취소수량","rsrv_tp":"예약구분","oppo_trde_tp_nm":"반대매매구분명","inpt_chnl_tp_nm":"입력채널구분명","ord_time":"주문시간","crnc_nm":"통화명","stex_nm":"거래소명","stk_nm":"종목명","slby_tp_nm":"매도수구분명","ord_uv":"주문단가","stop_pric":"스톱가","cntr_uv":"체결단가","mdfy_uv":"정정단가","ord_remnq":"주문잔량","cntr_amt":"체결금액","comm_ord_tp_nm":"공통주문구분명"}},"usa21670":{"이름":"미국주식 일별계좌수익률현황","항목":{"base_dt":"기준일자","stk_evlta":"주식평가금액","pl_amt":"손익금액","dvid_amt":"배당금액","cmsn_tax":"수수료및세금","acum_pl_amt":"누적손익금액","pymn_amt":"지급금액","dast":"예수금","dly_amt":"입출금액","sell_amt":"매도금액","buy_amt":"매수금액","prft_rt":"수익률","frgn_stk_outq_amt":"외화증권출고금액","frgn_stk_inq_amt":"외화증권입고금액","ina_amt":"대체입금액","exrt":"환율"}},"usa21680":{"이름":"미국주식 월별계좌수익률현황","항목":{"base_dt":"기준년월","stk_evlta":"주식평가금액","pl_amt":"손익금액","dvid_amt":"배당금액","cmsn_tax":"수수료및세금","acum_pl_amt":"누적손익금액","pymn_amt":"지급금액","dast":"예수금","dly_amt":"입출금액","sell_amt":"매도금액","buy_amt":"매수금액","prft_rt":"수익률","frgn_stk_outq_amt":"외화증권출고금액","frgn_stk_inq_amt":"외화증권입고금액","ina_amt":"대체입금액","exrt":"환율"}},"usa21690":{"이름":"미국주식 연도별계좌수익률현황","항목":{"base_dt":"기준년도","stk_evlta":"주식평가금액","pl_amt":"손익금액","dvid_amt":"배당금액","cmsn_tax":"수수료및세금","acum_pl_amt":"누적손익금액","pymn_amt":"지급금액","dast":"예수금","dly_amt":"입출금액","sell_amt":"매도금액","buy_amt":"매수금액","prft_rt":"수익률","frgn_stk_outq_amt":"외화증권출고금액","frgn_stk_inq_amt":"외화증권입고금액","ina_amt":"대체입금액","exrt":"환율"}},"usa21730":{"이름":"미국주식 일별종목수익률현황","항목":{"stk_cd":"종목코드","stk_nm":"종목명","frst_base_dt":"최초기준일자","last_base_dt":"최종기준일자","pl_amt":"손익금액","prft_rt":"수익률","frst_stk_evlta":"최초주식평가금액","last_stk_evlta":"최종주식평가금액","frst_qty":"최초보유수량","last_qty":"최종보유수량","buy_qty":"매수수량","sell_qty":"매도수량","buy_amt":"매수금액","sell_amt":"매도금액","frgn_stk_inq_amt":"외화증권입고금액","frgn_stk_outq_amt":"외화증권출고금액","cmsn_tax":"수수료및세금","dvid_amt":"배당금액","crnc_code":"통화코드"}},"ust21530":{"이름":"미국주식 실현손익","항목":{"tot_sell_amt":"총매도금액","tot_buy_amt":"총매수금액","tot_cmsn_tax":"총수수료및세금","tot_exct_amt":"총정산금액","tot_pl_amt":"총손익금액","tot_pl_rt":"총손익률","result_list":"실현손익리스트","sell_dt":"매도일자","stk_cd":"종목코드","frgn_stk_nm":"해외종목명","sell_qty":"매도수량","avg_buy_uv":"평균매수단가","buy_amt":"매수금액","avg_sell_uv":"평균매도단가","sell_amt":"매도금액","cmsn_tax":"수수료및세금","pl_amt":"손익금액","pl_rt":"손익률","prch_exrt":"매입환율","sell_exrt":"매도환율","krw_chg_dfrn_pl_amt":"원화환산차손익금액","krw_chg_pl_amt":"원화환산손익금액","comm_ord_tp":"공통주문구분","stex_nm":"거래소명","natn_nm":"국가명"}},"ust21640":{"이름":"미국주식 일별 종목별 실현손익","항목":{"tot_pl_amt":"총손익금액","tot_pl_amt_krw":"총손익금액(원화)","result_list":"일별종목별손익리스트","stex_nm":"거래소명","stk_nm":"종목명","crnc_code":"통화코드","cntr_sellq":"체결매도수량","avg_buy_uv":"평균매수단가","cntr_sella":"체결매도금액","pl_amt":"손익금액","pl_rt":"손익률","stk_cd":"종목코드","cmsn":"수수료","altx":"제세금","exch_rate":"환율","natn_nm":"국가명"}},"ust21660":{"이름":"미국주식 일별 실현손익","항목":{"tot_buy_amt":"총매수금액","tot_sell_amt":"총매도금액","tot_pl_amt":"총손익금액","tot_cmsn":"총수수료","tot_tax":"총세금","result_list":"일별손익리스트","trde_dt":"거래일자","buy_amt":"매수금액","sell_amt":"매도금액","pl_amt":"손익금액","cmsn":"수수료","tax":"세금"}},"ust21661":{"이름":"미국주식 월별 실현손익","항목":{"tot_buy_amt":"총매수금액","tot_sell_amt":"총매도금액","tot_pl_amt":"총손익금액","tot_cmsn":"총수수료","tot_tax":"총세금","result_list":"월별손익리스트","trde_dt":"거래년월","buy_amt":"매수금액","sell_amt":"매도금액","pl_amt":"손익금액","cmsn":"수수료","tax":"세금"}},"ust21650":{"이름":"미국주식 기간별 수익률 현황","항목":{"fr_entr":"시작원화예수금","fr_dfr_amt":"시작원화이연금액","fr_etc_loana":"시작원화기타대출금","fr_fc_entr":"시작외화예수금","fr_fc_dfr_amt":"시작외화이연금액","fr_fc_etc_loana":"시작외화기타대출금","fr_frgn_stk_evltv":"시작해외증권평가금액","fr_tot_evltv":"시작총평가금액","to_entr":"종료원화예수금","to_dfr_amt":"종료원화이연금액","to_etc_loana":"종료원화기타대출금","to_fc_entr":"종료외화예수금","to_fc_dfr_amt":"종료외화이연금액","to_fc_etc_loana":"종료외화기타대출금","to_frgn_stk_evltv":"종료해외증권평가금액","to_tot_evltv":"종료총평가금액","fc_rcpta":"외화입금액","fc_payma":"외화출금액","chg_rcpta":"환산입금액","chg_payma":"환산출금액","frgn_stk_inqa":"외화증권입고금액","frgn_stk_outqa":"외화증권출고금액","invt_bsamt":"투자기준금액","evlt_profit":"평가손익","profit_rate":"수익률","io_bsamt":"입출금기준금액","tern_rt":"회전율"}},"ust21610":{"이름":"미국주식 당일매매","항목":{"tot_sell_amt":"총매도금액","tot_buy_amt":"총매수금액","tot_cmsn_altx":"총수수료및세금","tot_exct_amt":"총정산금액","tot_pl_amt":"총손익금액","tot_pl_rt":"총손익률","exch_rate":"환율","result_list":"당일매매리스트","stex_nm":"거래소명","stk_cd":"종목코드","stk_nm":"종목명","tdy_avg_buy_uv":"당일평균매수단가","tdy_buyq":"당일매수수량","tdy_buy_amt":"당일매수금액","tdy_avg_sell_uv":"당일평균매도단가","tdy_sellq":"당일매도수량","tdy_sell_amt":"당일매도금액","cmsn_altx":"수수료및세금","pl_amt":"손익금액","pl_rt":"손익률","bf_prch_uv":"전일매입단가"}},"ust21620":{"이름":"미국주식 당일매매정리","항목":{"stex_nm":"거래소명","stk_cd":"종목코드","stk_nm":"종목명","slby_tp_nm":"매도수구분명","crnc_code":"통화코드","cntr_uv":"체결단가","cntr_qty":"체결수량","engg_amt":"약정금액","cmsn":"수수료","altx":"제세금","exct_amt":"정산금액","exch_rate":"환율","natn_nm":"국가명"}},"F4":{"이름":"미국주식 실시간 주문 확인","항목":{"9201":"계좌번호","9203":"주문번호","9001":"종목,업종코드","302":"종목명","905":"주문구분 - 10:원주문, 11:정정주문, 12:취소주문","907":"매도수구분 - 01:매도, 02:매수","50072":"매도수구분명","904":"원주문번호","900":"주문수량","901":"주문가격","906":"매매구분","50073":"매매구분명","913":"주문상태","908":"주문/체결시간","50810":"주문STOP가격","8043":"통화코드","50841":"예약구분","55190":"(재무)국가코드","1091":"국가명"}},"F5":{"이름":"미국주식 실시간 체결","항목":{"9201":"계좌번호","1091":"국가명","8046":"거래소코드","9001":"종목코드","302":"종목명","904":"원주문번호","9203":"주문번호","905":"주문구분 - 10:원주문, 11:정정주문, 12:취소주문","907":"매도수구분 - 01:매도, 02:매수","50072":"매도수구분명","50073":"매매구분명","908":"주문/체결시간","913":"주문상태 - 텍스트값(주문전송, 무효주문, 부분체결, 체결완료 등)","900":"주문수량","901":"주문가격","902":"미체결수량","909":"체결번호","910":"체결가","911":"체결량","930":"보유수량","931":"매입단가","934":"당일매도수량","936":"당일매수수량","8004":"전일매도수량","8005":"전일매수수량","8018":"손익금액","8019":"손익율","8043":"통화코드","8075":"세금","13006":"수수료","50724":"실현손익매입금","50725":"환전실현손익매입금액","50810":"주문STOP가격","50841":"예약구분","50844":"환전실현손익금액","55190":"(재무)국가코드"}}};
+        var 키움원본_핵심 = ['ust21070', 'ust21170', 'ust21160', 'ust21120', 'ust21121', 'ust21050', 'ust21630'];
+        var 키움원본_순서 = 키움원본_핵심.concat(['ust21510', 'ust21150', 'ust21100', 'ust21180', 'usa21670', 'usa21680', 'usa21690', 'usa21730', 'usa21731', 'usa21732', 'ust21530', 'ust21640', 'ust21660', 'ust21661', 'ust21650', 'ust21610', 'ust21620']);
+        var 키움원본_열림 = { 전체: true, 알림: true };
+        키움원본_핵심.forEach(function (k) { 키움원본_열림[k] = true; });
+        document.addEventListener('toggle', function (e) { var d = e.target; if (d && d.getAttribute && d.getAttribute('data-kwr')) 키움원본_열림[d.getAttribute('data-kwr')] = d.open; }, true);
+        function 키움원본_이름(api, 키) { var t = 키움원본_이름표[api] || (/^usa2173/.test(api) ? 키움원본_이름표.usa21730 : null); return t && t.항목 && t.항목[키] ? t.항목[키] : ''; }
+        // 키움 숫자 앞의 0 채움 지우기 (000000009720 → 9720 · 000000000000 → 0 · +0000123.4500 → +123.4500)
+        //   날짜·시각·번호 항목(…dt · …time · …no · 908 · 9201 등)과 5자리 이하 숫자는 그대로
+        function 키움원본_숫자(s, 키) {
+            var m = /^([+-]?)(\d+)(\.\d+)?$/.exec(s); if (!m) return s;
+            if (/(^|_)(dt|date|time|tm|no|id)$|_dt$|_no$|^(908|9201|9203|904|909|20|22|51020)$/i.test(String(키 || ''))) return s;
+            var 정수 = m[2], 모두0 = /^0+$/.test(정수) && !/[1-9]/.test(m[3] || '');
+            if (!/^0\d/.test(정수) || (정수.length < 6 && !모두0)) return s;   // 앞에 0 이 붙은 6자리 이상 (또는 0 만 여러 개)
+            var 깎 = 정수.replace(/^0+(?=\d)/, '');
+            return 모두0 ? '0' : m[1] + 깎 + (m[3] || '');
+        }
+        function 키움원본_값글(v, 키) { if (v == null) return '<i class="kwr-0">null</i>'; if (typeof v === 'object') return esc(JSON.stringify(v)); var s = String(v).trim(); return s === '' ? '<i class="kwr-0">(빈 값)</i>' : esc(키움원본_숫자(s, 키)); }
+        // 칸 하나 = 제목줄(요약) + 내용 · 제목과 내용을 따로 비교해 바뀐 쪽만 다시 그림 (열린 상태·표 스크롤 유지)
+        function 키움원본_요약(api, 기록) {
+            var 이름 = (키움원본_이름표[api] && 키움원본_이름표[api].이름) || (/^usa2173/.test(api) ? '미국주식 월별·연도별 종목수익률' : '');
+            var 시 = 기록 && 기록.t ? new Date(기록.t).toTimeString().slice(0, 8) : '';
+            var 상태 = !기록 ? '<em class="kwr-wait">아직 조회 전</em>' : 기록.rc === 0 ? '<em class="kwr-ok">정상</em>' :
+                       기록.안내 ? '<em class="kwr-wait">' + esc(기록.안내) + (기록.msg ? ' · ' + esc(기록.msg) : '') + '</em>' :
+                       '<em class="kwr-err">오류 ' + esc(String(기록.rc)) + ' · ' + esc(기록.msg || '') + '</em>';
+            if (기록 && 기록.요청종목) 상태 += ' <small>· 종목 ' + esc(기록.요청종목) + '</small>';
+            return '<b>' + api + '</b> ' + esc(이름) + ' · ' + 상태 + (시 ? ' · <small>조회 ' + 시 + '</small>' : '') + (키움원본_핵심.indexOf(api) >= 0 ? ' <small class="kwr-fast">3초</small>' : ' <small>돌아가며</small>');
+        }
+        function 키움원본_속(api, 기록) {
+            if (!기록 || !기록.값) return '';
+            var 값 = 기록.값, 단 = [], 표들 = [], 몸 = '';
+            Object.keys(값).forEach(function (k) { if (Array.isArray(값[k])) 표들.push(k); else 단.push(k); });
+            if (단.length) 몸 += '<div class="kwr-kv">' + 단.map(function (k) { return '<div><span>' + esc(키움원본_이름(api, k) || k) + ' <small>' + esc(k) + '</small></span><b>' + 키움원본_값글(값[k], k) + '</b></div>'; }).join('') + '</div>';
+            표들.forEach(function (k) {
+                var 줄 = 값[k], 열 = [];
+                줄.forEach(function (r) { if (r && typeof r === 'object') Object.keys(r).forEach(function (c) { if (열.indexOf(c) < 0) 열.push(c); }); });
+                몸 += '<div class="kwr-tt">' + esc(키움원본_이름(api, k) || k) + ' <small>' + esc(k) + ' · ' + 줄.length + '줄' + (기록.잘림 ? ' (전체 ' + 기록.잘림 + '줄 중 100줄)' : '') + '</small></div>';
+                몸 += 줄.length ? '<div class="kwr-wrap"><table class="kwr-tbl"><thead><tr>' + 열.map(function (c) { return '<th>' + esc(키움원본_이름(api, c) || c) + '<br><small>' + esc(c) + '</small></th>'; }).join('') + '</tr></thead><tbody>' +
+                    줄.map(function (r) { return '<tr>' + 열.map(function (c) { return '<td>' + 키움원본_값글(r ? r[c] : null, c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>' : '<div class="kwr-0">(목록 없음)</div>';
+            });
+            return 몸 || '<div class="kwr-0">(받은 항목 없음)</div>';
+        }
+        function 키움원본_알림속(목) {
+            return !목 || !목.length ? '<div class="kwr-0">아직 받은 주문·체결 알림 없음 (주문하거나 체결되면 여기에 키움이 보낸 항목이 그대로 쌓임)</div>' : 목.map(function (x) {
+                var api = x.종류, 값 = x.값 || {};
+                return '<div class="kwr-ev"><div class="kwr-tt">' + esc(api) + ' ' + esc((키움원본_이름표[api] || {}).이름 || '') + ' <small>' + new Date(x.t).toTimeString().slice(0, 8) + '</small></div><div class="kwr-kv">' +
+                    Object.keys(값).map(function (k) { return '<div><span>' + esc(키움원본_이름(api, k) || k) + ' <small>' + esc(k) + '</small></span><b>' + 키움원본_값글(값[k], k) + '</b></div>'; }).join('') + '</div></div>';
+            }).join('');
+        }
+        function 키움원본_멈춤바꾸기() {
+            var a = window.키움원본; if (!a) return;
+            a.멈춤 = !a.멈춤;
+            try { 키움_보내기({ 종류: '계좌원본제어', 멈춤: a.멈춤 }); } catch (e) { }
+            키움원본_그리기();
+        }
+        function 키움원본_그리기() {
+            var hold = 찾기('sz-hold'); if (!hold || !hold.parentNode) return;
+            var a = window.키움원본; if (!a || Date.now() - (a.받은 || 0) > 120000) return;
+            var doc = hold.ownerDocument, 칸 = doc.getElementById('sz-kwraw');
+            if (!칸) {
+                칸 = doc.createElement('div'); 칸.id = 'sz-kwraw'; 칸.className = 'sz-wpart on';
+                칸.innerHTML = '<details class="kwr-box" open><summary><b>키움 계좌 원본 (테스트)</b> <button type="button" class="kwr-btn"></button> <small class="kwr-head"></small></summary><div class="kwr-body"></div></details>';
+                hold.parentNode.insertBefore(칸, hold);
+                칸.querySelector('.kwr-btn').addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); 키움원본_멈춤바꾸기(); });
+            }
+            var 목 = a.목록 || {}, 마지막 = 0;
+            Object.keys(목).forEach(function (k) { if (목[k] && 목[k].t > 마지막) 마지막 = 목[k].t; });
+            var 버튼 = 칸.querySelector('.kwr-btn'), 버글 = a.멈춤 ? '▶ 조회 재개' : '⏸ 조회 멈춤';
+            if (버튼.textContent !== 버글) { 버튼.textContent = 버글; 버튼.classList.toggle('on', !!a.멈춤); }
+            var 머리 = (a.멈춤 ? '<b class="kwr-stop">멈춤</b> · ' : '') + '키움이 돌려준 값 그대로 · 계산 없음 · 핵심 7종 ' + Math.round((a.간격 || 3000) / 1000) + '초마다 · 나머지는 돌아가며 · ' + esc(a.키 || '') +
+                       (마지막 ? ' · 마지막 조회 ' + new Date(마지막).toTimeString().slice(0, 8) : '') + ' · 이 PC 에서만 보임 · 아래 "키움 계좌"는 실시간 체결가로 계산한 값';
+            var 머칸 = 칸.querySelector('.kwr-head'); if (머칸._h !== 머리) { 머칸.innerHTML = 머리; 머칸._h = 머리; }
+            var 몸 = 칸.querySelector('.kwr-body');
+            ['알림'].concat(키움원본_순서).forEach(function (id) {
+                var el = 몸.querySelector('details[data-kwr="' + id + '"]');
+                if (!el) {
+                    el = doc.createElement('details'); el.className = 'kwr-sec'; el.setAttribute('data-kwr', id);
+                    el.innerHTML = '<summary></summary><div class="kwr-in"></div>';
+                    if (키움원본_열림[id]) el.open = true;
+                    몸.appendChild(el);
+                }
+                var 요 = id === '알림' ? '<b>F4 · F5</b> 실시간 주문·체결 알림 (키움이 보낸 그대로 · 최근 30건 · 멈춤과 상관없이 받음)' : 키움원본_요약(id, 목[id]);
+                var 속 = id === '알림' ? 키움원본_알림속(a.알림) : 키움원본_속(id, 목[id]);
+                var 제 = el.firstChild, 안 = el.lastChild;
+                if (제._h !== 요) { 제.innerHTML = 요; 제._h = 요; }
+                if (안._h !== 속) {
+                    var 스 = [].map.call(안.querySelectorAll('.kwr-wrap'), function (w) { return [w.scrollLeft, w.scrollTop]; });
+                    안.innerHTML = 속; 안._h = 속;
+                    [].forEach.call(안.querySelectorAll('.kwr-wrap'), function (w, i) { if (스[i]) { w.scrollLeft = 스[i][0]; w.scrollTop = 스[i][1]; } });
+                }
+            });
+        }
+        function 키움계좌값() { var a = window.키움계좌; return a && Array.isArray(a.목록) && Date.now() - (a.받은 || 0) < 120000 ? a : null; }
+        function 키움계좌칸() {
+            var a = 키움계좌값(); if (!a) return '';
+            var 합 = a.합계 || {}, 시 = a.조회때 ? new Date(a.조회때).toTimeString().slice(0, 8) : '─';
+            var 번 = String(a.계좌번호 || '').replace(/\D/g, ''), 번글 = 번.length >= 8 ? 번.slice(0, 4) + '-' + 번.slice(4, 8) + (번.length > 8 ? '-' + 번.slice(8) : '') : (번 || '확인 안 됨');
+            var 머리 = '<h5>키움 계좌 <b class="kw-no" title="앱키에 연결된 계좌 (계좌번호조회 ka00001)">' + esc(번글) + '</b> <small>' + (a.키 === '지정 키' ? '지정한 키 · ' : '') + (a.실시간 ? '체결 실시간 연결됨' : '체결 실시간 연결 전') + ' · 이 PC 에서만 보임 · 잔고 조회 ' + 시 + (a.환율 > 0 ? ' · 원/달러 ' + 콤(a.환율, 2) : '') + '</small></h5>';
+            if (a.오류 && !a.목록.length) return '<section class="kr-hbox kr-hbox-kw">' + 머리 + '<div class="kr-0">' + esc(a.오류) + '</div></section>';
+            var 요약 = '<div class="hs-tbl">' +
+                '<div class="hs-row"><span class="hs-lb">달러</span>' +
+                '<div class="hs-c"><span>총평가</span><b>' + 달(합.평) + '</b></div>' +
+                '<div class="hs-c"><span>총손익</span><b class="' + 쪽(합.손) + '">' + 달(합.손, 1) + ' <small>' + 퍼(합.률) + '</small></b></div>' +
+                '<div class="hs-c"><span>오늘 손익</span><b class="' + 쪽(합.당일) + '">' + 달(합.당일, 1) + ' <small>' + 퍼(합.당일률) + '</small></b></div>' +
+                '<div class="hs-c"><span>예수금</span><b>' + (a.예수금 != null ? 달(a.예수금) : '─') + '</b></div></div>' +
+                (합.원평 ? '<div class="hs-row"><span class="hs-lb">원화</span>' +
+                '<div class="hs-c"><span>총평가</span><b>' + 원(합.원평) + '</b></div>' +
+                '<div class="hs-c"><span>총손익</span><b class="' + 쪽(합.원손) + '">' + 원(합.원손, 1) + '</b></div>' +
+                '<div class="hs-c"><span>오늘 손익</span><b class="' + 쪽(합.원당일) + '">' + 원(합.원당일, 1) + '</b></div>' +
+                '<div class="hs-c hs-blank"></div></div>' : '') + '</div>';
+            var 행 = a.목록.map(function (x) {
+                return '<tr><td class="l"><b>' + esc(x.t) + '</b>' + (x.rt ? '' : ' <small class="w" title="실시간 시세가 아직 없는 종목 · 키움 잔고 조회 값">조회값</small>') + (x.n ? '<br><small>' + esc(x.n) + '</small>' : '') + '</td>' +
+                    '<td>' + 콤(x.q, x.q % 1 ? 4 : 0) + '</td><td>' + 달(x.a) + '</td><td>' + 달(x.p) + '</td><td>' + 달(x.v) + '</td>' +
+                    '<td class="' + 쪽(x.pl) + '">' + 달(x.pl, 1) + (x.kpl ? '<br><small>' + 원(x.kpl, 1) + '</small>' : '') + '</td>' +
+                    '<td class="' + 쪽(x.r) + '">' + 퍼(x.r) + '</td></tr>';
+            }).join('');
+            var 표 = a.목록.length ? '<div class="kr-hwrap"><table class="kr-tbl kr-htbl"><thead><tr><th class="l">종목</th><th>수량</th><th>평균단가</th><th>현재가</th><th>평가금액</th><th>손익</th><th>수익률</th></tr></thead><tbody>' + 행 + '</tbody></table></div>'
+                              : '<div class="kr-0">보유 종목이 없습니다</div>';
+            return '<section class="kr-hbox kr-hbox-kw">' + 머리 + 요약 + 표 + (a.오류 ? '<div class="kr-0">' + esc(a.오류) + '</div>' : '') + '</section>';
+        }
+        window.보유_새로 = function () { try { if (보유칸들().length) 보유(); } catch (e) { } };
+        window.키움원본_새로 = function () { try { 키움원본_그리기(); } catch (e) { console.warn('[키움 원본]', e); } };
         function 보유() {
             var 칸들 = 보유칸들(); if (!칸들.length) return;
             var 헤환 = typeof 시황_값 !== 'undefined' && 시황_값['neon-usdkrw'] && 시황_값['neon-usdkrw'].p > 500 ? 시황_값['neon-usdkrw'].p : null;
@@ -29882,9 +30529,11 @@
                     if (항.률) 셀.push('<span class="hy-c"><i>수익률</i><b class="' + 쪽(손) + '">' + 퍼(매 ? 손 / 매 * 100 : null) + '</b></span>');
                     return '<div class="hy-row' + (방향 === '세로' ? ' hy-v' : '') + '"><span class="hy-lb">' + 이름 + '</span>' + (셀.length ? 셀.join('') : '<span class="kr-0">표시할 항목을 ⚙에서 고르세요</span>') + '</div>';
                 };
-                var 줄들 = '';
-                if (!kr.length && !us.length) 줄들 = '<div class="kr-0">보유 종목이 없습니다 · [전체]에서 추가</div>';
-                else if (합침 && kr.length && us.length && 환) 줄들 = 약줄('전체', (k평 || 0) + (u평원 || 0), (k매 || 0) + (u매원 || 0), (k오 || 0) + (u오 != null ? u오 * 환 : 0), 원);
+                var 줄들 = '', 키계 = 키움계좌값(), 키줄 = 키계 && 키계.합계 ? 약줄('키움', 키계.합계.평, 키계.합계.매, 키계.합계.당일, 달) : '';
+                if (!kr.length && !us.length) 줄들 = 키줄 || '<div class="kr-0">보유 종목이 없습니다 · [전체]에서 추가</div>';
+                else if (키줄) 줄들 = 키줄;
+                if (!kr.length && !us.length) { /* 위에서 처리 */ }
+                else if (합침 && kr.length && us.length && 환) 줄들 += 약줄('전체', (k평 || 0) + (u평원 || 0), (k매 || 0) + (u매원 || 0), (k오 || 0) + (u오 != null ? u오 * 환 : 0), 원);
                 else {
                     if (kr.length) 줄들 += 약줄('국내', k평, k매, k오, 원);
                     if (us.length) 줄들 += 표기 === '달러' || !환 ? 약줄('미국', u평, u매, u오, 달) : 약줄('미국', u평원, u매원, u오 != null ? u오 * 환 : null, 원);
@@ -29905,7 +30554,8 @@
                     '<label><input type="checkbox" data-o="비용"' + (H.비용 ? ' checked' : '') + '> 매도 비용 반영</label>' +
                     (H.비용 ? '<label>국내 <input type="number" step="0.01" data-o="국비" value="' + (H.국비 || 0) + '">%</label><label>미국 <input type="number" step="0.01" data-o="미비" value="' + (H.미비 || 0) + '">%</label>' : '') +
                     '<span class="kr-0">원/달러 <b>' + (환 ? 콤(환, 2) : '─') + '</b></span></div>';
-            if (!kr.length && !us.length) h += '<div class="kr-empty">[+ 종목 추가]로 보유 종목을 넣으면 현재 시세로 손익이 계산됩니다</div>';
+            h += 키움계좌칸();
+            if (!kr.length && !us.length) h += '<div class="kr-empty">[+ 종목 추가]로 보유 종목을 넣으면 현재 시세로 손익이 계산됩니다' + (키움계좌값() ? ' (위 키움 계좌와 따로 · 손으로 넣는 목록)' : '') + '</div>';
             // ── 전체 (국내 + 미국): 같은 결과를 윗줄 원화 · 아랫줄 달러로 ──
             if (kr.length && us.length && 환) {
                 var 전매 = (k매 || 0) + (u매원 || 0), 전평 = (k평 || 0) + (u평원 || 0), 전손 = 전평 - 전매, 전오 = (k오 || 0) + (u오 != null ? u오 * 환 : 0);
@@ -30819,7 +31469,7 @@
         function 미만들기() {
             var cw = document.querySelector('.content-wrapper'); if (!cw || document.getElementById('us-tabbar')) return;
             var bar = document.createElement('div'); bar.className = 'us-tabbar'; bar.id = 'us-tabbar';
-            bar.innerHTML = '<div class="sz-live" id="sz-live" style="display:none"></div>' + 미탭목록.map(function (t) { return '<button type="button" data-ut="' + t + '">' + ({ 예측: '예측시장', 일정: '캘린더' }[t] || t) + '</button>'; }).join('') + (격 ? '' : '<div class="sz-brief" id="us-brief"></div>') + '<span class="us-stat" id="us-stat"></span><span class="sz-ver" title="대시보드 파일 판 (데이터 PC · 브라우저가 같은 파일인지 확인용)">판 2026.11.21f</span>';
+            bar.innerHTML = '<div class="sz-live" id="sz-live" style="display:none"></div>' + 미탭목록.map(function (t) { return '<button type="button" data-ut="' + t + '">' + ({ 예측: '예측시장', 일정: '캘린더' }[t] || t) + '</button>'; }).join('') + (격 ? '' : '<div class="sz-brief" id="us-brief"></div>') + '<span class="us-stat" id="us-stat"></span><span class="sz-ver" title="대시보드 파일 판 (데이터 PC · 브라우저가 같은 파일인지 확인용)">판 2026.12.22a</span>';
             // 대시보드2: 차트 자리를 줄이지 않도록 위 시황 줄(미장/국장 단추 옆)에 작게 2줄 / 대시보드1: 차트 위 한 줄
             var tb = document.querySelector('.top-bar'), sw = document.getElementById('mkt-sw');
             if (격 && tb && sw && sw.parentNode === tb) {
@@ -30834,7 +31484,7 @@
             v.innerHTML = 글자바HTML('us') +
                 '<div class="kr-pane us-pane" data-t="시장">' + 카드('us-pj', '오늘 장 판정', '', 1) + 카드('us-pmc', '예측 시장', '시장이 매긴 확률 · 눌러서 창 열기', 1) + 카드('us-idx', '주요 지표', '지수 · 선물 · 금리 · 달러 · 원자재') + 카드('us-kr', '국장 영향', '다음 국내 장에 줄 영향 (규칙으로 만든 문장)') +
                     카드('us-sec', '섹터 강약', 'S&P 500 섹터 ETF 11개 · 등락률 순') + 카드('us-thm', '테마 · 지수 ETF', '반도체 · 소프트웨어 · 소형주 등') + 카드('us-brd', '관심 종목 강약', '상승 · 하락 수와 강한 · 약한 종목', 1) + '</div>' +
-                '<div class="kr-pane us-pane" data-t="us신호">' + 카드('us-sig', '오늘 알림 기록', '가격 알림 · 지지·저항 · 체결 급증 · 시장 경보 · 뉴스 (미국 날짜 기준)', 1) + 카드('us-fz', '화면 멈춤 기록', '0.4초 넘게 화면이 멈춘 때 · 그때 보던 화면 · 깜빡이던 곳 · 직전 알림', 1) + '</div>' +
+                '<div class="kr-pane us-pane" data-t="us신호">' + 카드('us-sig', '오늘 알림 기록', '가격 알림 · 지지·저항 · 체결 급증 · 시장 경보 · 뉴스 (미국 날짜 기준)', 1) + 카드('us-fz', '화면 멈춤 기록', '0.4초 넘게 화면이 멈춘 때 · 그때 보던 화면 · 깜빡이던 곳 · 직전 알림', 1) + 카드('us-tch', '터치 진단', '화면은 움직이는데 터치가 안 될 때 원인 찾기 · 터치가 도착했는지 · 얼마나 늦게 처리됐는지 · 끝나지 않은 터치', 1) + '</div>' +
                 '<div class="kr-pane us-pane" data-t="뉴스"><div class="kr-card kr-wide kr-nsearch"><h4>뉴스 검색 <small>단어 · 종목 · 기간 · 언어</small><span class="kr-nfs">글자 <button type="button" data-fs="-1">가−</button><b class="kr-nfs-v">보통</b><button type="button" data-fs="1">가+</button></span></h4>' +
                     '<form class="kr-nq" id="us-nq"><input name="q" placeholder="예: 엔비디아, Nvidia, 금리" autocomplete="off"><select name="d"><option value="1">하루</option><option value="3">3일</option><option value="7" selected>1주</option><option value="30">한 달</option></select><select name="l"><option value="ko">한국어</option><option value="en">영어</option></select><button type="submit">검색</button></form><div class="kr-nqr" id="us-nqr"></div><div id="us-nsr"></div></div>' +
                     카드('us-nws', '미장 뉴스', '실시간 뉴스') + '</div>' +
@@ -30842,6 +31492,7 @@
             cw.appendChild(v);
             bar.addEventListener('click', function (e) { var b = e.target.closest('button[data-ut]'); if (!b) return; var t = b.getAttribute('data-ut'); if (/^(보유|계산기|예측|SNS|일정|종목)$/.test(t)) { 창열기(t); return; } 미탭바꾸기(t); });
             v.querySelector('#us-sig').addEventListener('click', function (e) { var b = e.target.closest('button[data-sf]'); if (b) { 미.신호필터 = b.getAttribute('data-sf'); 미신호(); return; } var r = e.target.closest('[data-tk]'); if (r && typeof panelTickers !== 'undefined' && panelTickers.indexOf(r.getAttribute('data-tk')) >= 0) { var t = r.getAttribute('data-tk'); 미탭바꾸기('차트'); setTimeout(function () { try { 알림_패널로가기(t); } catch (er) { } }, 60); } });
+            v.querySelector('#us-tch').addEventListener('click', function (e) { if (e.target.closest('button[data-a="tchclr"]')) { 터치_지우기(); 터치그리기(document.getElementById('us-tch')); } });
             v.querySelector('#us-fz').addEventListener('click', function (e) { if (e.target.closest('button[data-a="fzclr"]')) { 멈춤.목록 = []; 저장(멈춤.키, []); 멈춤그리기(document.getElementById('us-fz')); } });
             v.querySelector('#us-nq').addEventListener('submit', function (e) { e.preventDefault(); var f = e.target; 뉴스검색(f.q.value, f.d.value, false, 미판); });
             v.querySelector('#us-nsr').addEventListener('click', function (e) { var b = e.target.closest('button[data-a="nclr"]'); if (b) { 상태.미뉴스검색 = null; var f = document.getElementById('us-nq'); if (f) f.q.value = ''; 뉴스검색그리기(미판); } });
@@ -30988,7 +31639,7 @@
                 if (t === '시장') { 미판정(); 미지표(); 미국장영향(); 미섹터그리기(); 미강약(); 예요약그리기(); }
                 else if (t === '종목') { 미종목(); 예종목받기(false); }
                 else if (t === '일정') 미일정();
-                else if (t === '신호') { 미신호(); 멈춤그리기(document.getElementById('us-fz')); }
+                else if (t === '신호') { 미신호(); 멈춤그리기(document.getElementById('us-fz')); 터치그리기(document.getElementById('us-tch')); }
                 else if (t === '뉴스') 미뉴스();
                 else if (t === '보유') 보유();
                 else if (t === '계산기') 계산기('us');
@@ -31391,6 +32042,99 @@
                 if (typeof 알림기록_추가 === 'function') { var 원 = 알림기록_추가; 알림기록_추가 = function (x) { try { 멈춤.최근알림 = { at: Date.now(), 종목: x && x.종목, 글: x && ((x.종류 ? x.종류 + ' ' : '') + (x.글 || '')) }; } catch (e) { } return 원.apply(this, arguments); }; }
             } catch (e) { }
         })();
+        // ════════════════════════════════════════════════════════
+        // ★ 터치 진단 (본인 기기에서만 보임): "화면은 움직이는데 터치만 안 됨" 원인 찾기
+        //   터치가 안 되는 동안의 기록을 이 기기에 남겨 두고, 화면을 껐다 켠 뒤 열어 봄 (sz_touch_d / sz_touch_g · 최근 80건)
+        //   - 누름: 터치가 페이지에 도착했는가 · 도착까지 늦음(ms) · 그때 화면에 닿아 있던 손가락 수 · 눌린 요소 → 클릭으로 이어졌는가
+        //   - 끝나지 않은 터치: 손을 뗐는데 '뗌'이 안 와서 브라우저가 계속 누르고 있다고 아는 손가락 (8초 넘게)
+        //   - 붙잡힌 포인터: 끌기 기능(setPointerCapture)이 터치를 붙잡고 놓지 않은 경우
+        //   - 긴 작업(0.05초 넘게 화면 처리를 막은 일) · 입력 처리 늦음 최대 · 메모리 · 화면 요소 수 · 화면 끔/켬 표시
+        //   판단: 안 될 때 '누름'이 아예 없음 = 기기·브라우저 쪽 / 누름은 있는데 늦음이 큼 = 페이지가 바쁨 /
+        //         손가락 수가 2 이상·끝나지 않은 터치 = 뗌 신호를 잃은 터치 / 클릭 없음 + 같은 요소 반복 = 투명한 막이 덮음
+        // ════════════════════════════════════════════════════════
+        var 터치 = { 키: 격 ? 'sz_touch_g' : 'sz_touch_d', 목록: [], 열린: {}, 붙잡힘: {}, 긴: [], 입력늦음: [], 켜진때: Date.now(), 마지막누름: 0, 클릭대기: null, 저장타: 0 };
+        (function () { var a = 읽기(터치.키, true); if (Array.isArray(a)) 터치.목록 = a.slice(0, 80); })();
+        function 터치_저장() { if (터치.저장타) return; 터치.저장타 = setTimeout(function () { 터치.저장타 = 0; 저장(터치.키, 터치.목록); }, 1500); }
+        function 터치_지우기() { 터치.목록 = []; 저장(터치.키, []); }
+        function 터치남기기(x) { x.at = Date.now(); 터치.목록.unshift(x); if (터치.목록.length > 80) 터치.목록.length = 80; 터치_저장(); return x; }
+        function 터치_요소(el) {
+            if (!el || !el.tagName) return '?';
+            var t = el.tagName.toLowerCase();
+            if (el.id) t += '#' + el.id;
+            else if (typeof el.className === 'string' && el.className.trim()) t += '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.');
+            return t.slice(0, 40);
+        }
+        (function () {
+            var 옵 = { capture: true, passive: true };
+            window.addEventListener('touchstart', function (e) {
+                var 지금 = Date.now();
+                for (var i = 0; i < e.changedTouches.length; i++) 터치.열린[e.changedTouches[i].identifier] = { at: 지금, 알림: false };
+                var 늦 = e.timeStamp > 0 ? Math.max(0, Math.round(performance.now() - e.timeStamp)) : null;
+                터치.마지막누름 = 지금;
+                터치.클릭대기 = 터치남기기({ 종류: '누름', 손가락: e.touches.length, 늦음: 늦, 대상: 터치_요소(e.target) });
+            }, 옵);
+            function 뗌(e, 취소) {
+                for (var i = 0; i < e.changedTouches.length; i++) delete 터치.열린[e.changedTouches[i].identifier];
+                if (취소) 터치남기기({ 종류: '취소', 손가락: e.touches.length, 대상: 터치_요소(e.target) });
+            }
+            window.addEventListener('touchend', function (e) { 뗌(e, false); }, 옵);
+            window.addEventListener('touchcancel', function (e) { 뗌(e, true); }, 옵);
+            window.addEventListener('click', function (e) {
+                var x = 터치.클릭대기; if (!x || Date.now() - x.at > 1500 || x.클릭) return;
+                x.클릭 = 터치_요소(e.target); x.클릭ms = Date.now() - x.at; 터치_저장();
+            }, true);
+            document.addEventListener('gotpointercapture', function (e) { 터치.붙잡힘[e.pointerId] = { at: Date.now(), 대상: 터치_요소(e.target) }; }, true);
+            document.addEventListener('lostpointercapture', function (e) { delete 터치.붙잡힘[e.pointerId]; }, true);
+            document.addEventListener('visibilitychange', function () {
+                var 보임 = document.visibilityState === 'visible';
+                if (보임) { 터치.켜진때 = Date.now(); 터치.열린 = {}; 터치.붙잡힘 = {}; }
+                터치남기기({ 종류: 보임 ? '화면 켬' : '화면 끔' });
+                if (!보임) { clearTimeout(터치.저장타); 터치.저장타 = 0; 저장(터치.키, 터치.목록); }   // 끄기 직전 바로 저장
+            });
+            try { new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { 터치.긴.push({ at: Date.now(), ms: Math.round(e.duration) }); }); }).observe({ entryTypes: ['longtask'] }); } catch (e) { }
+            try {   // 입력 처리 늦음 = 브라우저가 터치를 받은 뒤 페이지 코드가 처리를 시작하기까지 (Event Timing)
+                new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { if (/^(pointerdown|pointerup|touchstart|touchend|click)$/.test(e.name) && e.processingStart > 0) 터치.입력늦음.push({ at: Date.now(), ms: Math.round(e.processingStart - e.startTime) }); }); })
+                    .observe({ type: 'event', durationThreshold: 16, buffered: false });
+            } catch (e) { }
+            setInterval(function () {
+                var 지금 = Date.now();
+                터치.긴 = 터치.긴.filter(function (x) { return 지금 - x.at < 120000; });
+                터치.입력늦음 = 터치.입력늦음.filter(function (x) { return 지금 - x.at < 120000; });
+                Object.keys(터치.열린).forEach(function (k) { var x = 터치.열린[k]; if (!x.알림 && 지금 - x.at > 8000) { x.알림 = true; 터치남기기({ 종류: '끝나지 않은 터치', 초: Math.round((지금 - x.at) / 1000) }); } });
+                Object.keys(터치.붙잡힘).forEach(function (k) { var x = 터치.붙잡힘[k]; if (!x.알림 && 지금 - x.at > 8000) { x.알림 = true; 터치남기기({ 종류: '붙잡힌 포인터', 대상: x.대상 }); } });
+            }, 2000);
+        })();
+        function 터치그리기(el) {
+            if (!el) return;
+            if (!본인()) { el.parentNode.style.display = 'none'; return; }
+            el.parentNode.style.display = '';
+            var 지금 = Date.now(), 분 = function (ms) { return ms < 60000 ? Math.round(ms / 1000) + '초' : ms < 3600000 ? Math.round(ms / 60000) + '분' : (ms / 3600000).toFixed(1) + '시간'; };
+            var 긴1 = 터치.긴.filter(function (x) { return 지금 - x.at < 60000; }), 긴최대 = 긴1.reduce(function (a, x) { return Math.max(a, x.ms); }, 0), 긴합 = 긴1.reduce(function (a, x) { return a + x.ms; }, 0);
+            var 늦1 = 터치.입력늦음.filter(function (x) { return 지금 - x.at < 60000; }), 늦최대 = 늦1.reduce(function (a, x) { return Math.max(a, x.ms); }, 0);
+            var 메 = null; try { 메 = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null; } catch (e) { }
+            var 기기 = (navigator.userAgent.match(/Android [\d.]+|iPhone OS [\d_]+|iPad|CPU OS [\d_]+/) || [''])[0] + ' · ' + (navigator.userAgent.match(/(Chrome|SamsungBrowser|Firefox|Version)\/[\d.]+/) || [''])[0] +
+                ' · 코어 ' + (navigator.hardwareConcurrency || '?') + (navigator.deviceMemory ? ' · 메모리 ' + navigator.deviceMemory + 'GB' : '') + ' · 화면 ' + screen.width + '×' + screen.height;
+            var 요약 = '<div class="kr-sub" style="line-height:1.6">' +
+                '화면 켠 지 <b>' + 분(지금 - 터치.켜진때) + '</b> · 마지막 터치 <b>' + (터치.마지막누름 ? 분(지금 - 터치.마지막누름) + ' 전' : '없음') + '</b><br>' +
+                '끝나지 않은 터치 <b>' + Object.keys(터치.열린).filter(function (k) { return 지금 - 터치.열린[k].at > 8000; }).length + '</b> · 붙잡힌 포인터 <b>' + Object.keys(터치.붙잡힘).length + '</b>' +
+                ' · 최근 1분 긴 작업 <b>' + 긴1.length + '번 ' + (긴합 / 1000).toFixed(1) + '초</b> (최대 ' + 긴최대 + 'ms)' +
+                ' · 입력 처리 늦음 최대 <b>' + (늦1.length ? 늦최대 + 'ms' : '—') + '</b>' +
+                (메 != null ? ' · 메모리 <b>' + 메 + 'MB</b>' : '') + ' · 화면 요소 <b>' + document.getElementsByTagName('*').length.toLocaleString('en-US') + '</b><br>' +
+                '<span style="opacity:.75">' + esc(기기) + '</span></div>';
+            var 목 = 터치.목록.slice(0, 40).map(function (x) {
+                var 시 = new Date(x.at + 9 * 3600e3).toISOString().slice(5, 19).replace('T', ' ').replace('-', '/'), 글, 경고 = false;
+                if (x.종류 === '누름') {
+                    경고 = (x.늦음 != null && x.늦음 >= 300) || x.손가락 >= 2;
+                    글 = '손가락 ' + x.손가락 + (x.늦음 != null ? ' · 늦음 ' + x.늦음 + 'ms' : '') + ' · ' + esc(x.대상) + (x.클릭 ? ' → 클릭 ' + (x.클릭ms / 1000).toFixed(1) + '초' + (x.클릭 !== x.대상 ? ' ' + esc(x.클릭) : '') : ' → 클릭 없음');
+                } else if (x.종류 === '취소') { 경고 = true; 글 = '브라우저가 터치를 취소 · 남은 손가락 ' + x.손가락 + ' · ' + esc(x.대상); }
+                else if (x.종류 === '끝나지 않은 터치') { 경고 = true; 글 = x.초 + '초째 손을 뗀 신호가 안 옴'; }
+                else if (x.종류 === '붙잡힌 포인터') { 경고 = true; 글 = '끌기 기능이 터치를 놓지 않음 · ' + esc(x.대상); }
+                else 글 = '';
+                return '<div class="us-sg us-fz"><span class="tm">' + 시 + '</span><span class="kd ' + (경고 ? 'k-시장' : 'k-급증') + '">' + esc(x.종류) + '</span>' + 글 + '</div>';
+            }).join('');
+            넣기(el, 요약 + (목 ? '<div class="kr-nlist us-sigl">' + 목 + '</div>' : '<div class="kr-empty">기록 없음 · 화면을 누르면 여기에 남습니다</div>') +
+                '<div class="kr-sub">터치가 안 될 때 몇 번 눌러 보고 → 화면을 껐다 켠 뒤 이 칸을 캡처해 주세요 · 이 창(' + (격 ? '대시보드2' : '대시보드1') + ')만 기록 · 본인 기기에서만 보임 <button type="button" class="kr-nclr" data-a="tchclr">지우기</button></div>');
+        }
         function 멈춤그리기(el) {
             if (!el) return;
             if (!본인()) { el.parentNode.style.display = 'none'; return; }
