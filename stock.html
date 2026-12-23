@@ -29470,7 +29470,7 @@
             if (cw && !document.getElementById('kr-view')) {
                 var v = document.createElement('div'); v.className = 'kr-view'; v.id = 'kr-view';
                 function 카드(id, 제목, 작은, 넓게) { return '<div class="kr-card' + (넓게 ? ' kr-wide' : '') + '"><h4><span id="' + id + '-h">' + 제목 + '</span> <small id="' + id + '-t">' + (작은 || '') + '</small></h4><div id="' + id + '"></div></div>'; }
-                v.innerHTML = 글자바HTML('kr') + '<div class="kr-tabs" id="kr-tabs">' + 탭목록.map(function (t) { return '<button type="button" data-t="' + t + '">' + t + '</button>'; }).join('') + '<div class="sz-brief" id="kr-brief"></div><span class="kr-stat" id="kr-stat"></span><span class="sz-ver">판 2026.12.22c</span></div>' +
+                v.innerHTML = 글자바HTML('kr') + '<div class="kr-tabs" id="kr-tabs">' + 탭목록.map(function (t) { return '<button type="button" data-t="' + t + '">' + t + '</button>'; }).join('') + '<div class="sz-brief" id="kr-brief"></div><span class="kr-stat" id="kr-stat"></span><span class="sz-ver">판 2026.12.23a</span></div>' +
                     '<div class="kr-two" id="kr-two">' +
                     '<div class="kr-pane" data-t="시장">' +
                         카드('kr-pj', '오늘 장 판정', '', 1) +
@@ -29490,7 +29490,7 @@
                 v.querySelector('#kr-tabs').addEventListener('click', function (e) { var b = e.target.closest('button[data-t]'); if (b && /^(보유|계산기)$/.test(b.getAttribute('data-t'))) { 창열기(b.getAttribute('data-t')); return; } if (b) 국탭바꾸기(b.getAttribute('data-t')); });
                 v.querySelector('#kr-sort').addEventListener('click', function (e) { var b = e.target.closest('button[data-s]'); if (b) { 상태.정렬 = b.getAttribute('data-s'); 저장('sz_kr_sort', 상태.정렬); 종목그리기(); } });
                 v.querySelector('#kr-nws').addEventListener('click', function (e) { var b = e.target.closest('button[data-nf]'); if (b) { 상태.뉴스필터 = b.getAttribute('data-nf'); 뉴스(); } });
-                v.querySelector('#kr-tch').addEventListener('click', function (e) { if (e.target.closest('button[data-a="tchcp"]')) { 터치_복사(); return; } if (e.target.closest('button[data-a="tchtog"]')) { 터치_켜고끄기(); 터치그리기(document.getElementById('kr-tch')); return; } if (e.target.closest('button[data-a="tchclr"]')) { 터치_지우기(); 터치그리기(document.getElementById('kr-tch')); } });
+                v.querySelector('#kr-tch').addEventListener('click', function (e) { if (e.target.closest('button[data-a="tchcp"]')) { 터치_복사(); return; } if (e.target.closest('button[data-a="tchtog"]')) { 터치_켜고끄기(); 터치그리기(document.getElementById('kr-tch')); return; } if (e.target.closest('button[data-a="tchfix"]')) { 터치_보정켜고끄기(); 터치그리기(document.getElementById('kr-tch')); return; } if (e.target.closest('button[data-a="tchclr"]')) { 터치_지우기(); 터치그리기(document.getElementById('kr-tch')); } });
                 v.querySelector('#kr-fz').addEventListener('click', function (e) { if (e.target.closest('button[data-a="fzclr"]')) { 멈춤.목록 = []; 저장(멈춤.키, []); 멈춤그리기(document.getElementById('kr-fz')); } });
                 v.querySelector('#kr-nq').addEventListener('submit', function (e) { e.preventDefault(); var f = e.target; 뉴스검색(f.q.value, f.d.value); });
                 v.querySelector('#kr-nsr').addEventListener('click', function (e) { var b = e.target.closest('button[data-a="nclr"]'); if (b) { 상태.뉴스검색 = null; var f = document.getElementById('kr-nq'); if (f) f.q.value = ''; 뉴스검색그리기(); } });
@@ -31469,7 +31469,7 @@
         function 미만들기() {
             var cw = document.querySelector('.content-wrapper'); if (!cw || document.getElementById('us-tabbar')) return;
             var bar = document.createElement('div'); bar.className = 'us-tabbar'; bar.id = 'us-tabbar';
-            bar.innerHTML = '<div class="sz-live" id="sz-live" style="display:none"></div>' + 미탭목록.map(function (t) { return '<button type="button" data-ut="' + t + '">' + ({ 예측: '예측시장', 일정: '캘린더' }[t] || t) + '</button>'; }).join('') + (격 ? '' : '<div class="sz-brief" id="us-brief"></div>') + '<span class="us-stat" id="us-stat"></span><span class="sz-ver" title="대시보드 파일 판 (데이터 PC · 브라우저가 같은 파일인지 확인용)">판 2026.12.22c</span>';
+            bar.innerHTML = '<div class="sz-live" id="sz-live" style="display:none"></div>' + 미탭목록.map(function (t) { return '<button type="button" data-ut="' + t + '">' + ({ 예측: '예측시장', 일정: '캘린더' }[t] || t) + '</button>'; }).join('') + (격 ? '' : '<div class="sz-brief" id="us-brief"></div>') + '<span class="us-stat" id="us-stat"></span><span class="sz-ver" title="대시보드 파일 판 (데이터 PC · 브라우저가 같은 파일인지 확인용)">판 2026.12.23a</span>';
             // 대시보드2: 차트 자리를 줄이지 않도록 위 시황 줄(미장/국장 단추 옆)에 작게 2줄 / 대시보드1: 차트 위 한 줄
             var tb = document.querySelector('.top-bar'), sw = document.getElementById('mkt-sw');
             if (격 && tb && sw && sw.parentNode === tb) {
@@ -31492,7 +31492,7 @@
             cw.appendChild(v);
             bar.addEventListener('click', function (e) { var b = e.target.closest('button[data-ut]'); if (!b) return; var t = b.getAttribute('data-ut'); if (/^(보유|계산기|예측|SNS|일정|종목)$/.test(t)) { 창열기(t); return; } 미탭바꾸기(t); });
             v.querySelector('#us-sig').addEventListener('click', function (e) { var b = e.target.closest('button[data-sf]'); if (b) { 미.신호필터 = b.getAttribute('data-sf'); 미신호(); return; } var r = e.target.closest('[data-tk]'); if (r && typeof panelTickers !== 'undefined' && panelTickers.indexOf(r.getAttribute('data-tk')) >= 0) { var t = r.getAttribute('data-tk'); 미탭바꾸기('차트'); setTimeout(function () { try { 알림_패널로가기(t); } catch (er) { } }, 60); } });
-            v.querySelector('#us-tch').addEventListener('click', function (e) { if (e.target.closest('button[data-a="tchcp"]')) { 터치_복사(); return; } if (e.target.closest('button[data-a="tchtog"]')) { 터치_켜고끄기(); 터치그리기(document.getElementById('us-tch')); return; } if (e.target.closest('button[data-a="tchclr"]')) { 터치_지우기(); 터치그리기(document.getElementById('us-tch')); } });
+            v.querySelector('#us-tch').addEventListener('click', function (e) { if (e.target.closest('button[data-a="tchcp"]')) { 터치_복사(); return; } if (e.target.closest('button[data-a="tchtog"]')) { 터치_켜고끄기(); 터치그리기(document.getElementById('us-tch')); return; } if (e.target.closest('button[data-a="tchfix"]')) { 터치_보정켜고끄기(); 터치그리기(document.getElementById('us-tch')); return; } if (e.target.closest('button[data-a="tchclr"]')) { 터치_지우기(); 터치그리기(document.getElementById('us-tch')); } });
             v.querySelector('#us-fz').addEventListener('click', function (e) { if (e.target.closest('button[data-a="fzclr"]')) { 멈춤.목록 = []; 저장(멈춤.키, []); 멈춤그리기(document.getElementById('us-fz')); } });
             v.querySelector('#us-nq').addEventListener('submit', function (e) { e.preventDefault(); var f = e.target; 뉴스검색(f.q.value, f.d.value, false, 미판); });
             v.querySelector('#us-nsr').addEventListener('click', function (e) { var b = e.target.closest('button[data-a="nclr"]'); if (b) { 상태.미뉴스검색 = null; var f = document.getElementById('us-nq'); if (f) f.q.value = ''; 뉴스검색그리기(미판); } });
@@ -32049,16 +32049,18 @@
         //     누르기 직전 화면이 스스로 스크롤 중이었나 · 누르는 동안 스크롤이 일어났나 · 브라우저가 스크롤로 보고 터치를 취소했나(pointercancel) ·
         //     코드가 기본 동작을 막았나(preventDefault) · 클릭으로 이어졌나
         //   + 끝나지 않은 터치 · 붙잡힌 포인터 · 긴 작업 · 입력 처리 늦음 · 메모리 · 화면 요소 · 화면 끔/켬
+        //   경로: 이동을 몇 번에 나눠 했는가 · 한 번에 가장 크게 튄 거리와 그 비율 → '순간 튐' (센서 좌표 튐) 판별
+        //   [보정 켜기] (기본 꺼짐 · 이 기기만 sz_touch_fix): 버튼·줄을 짧게 눌렀는데 순간 튐으로 스크롤 처리돼 클릭이 안 오면 → 처음 누른 자리를 대신 클릭
         //   [진단 끄기] = 이 기능의 감시를 모두 뗌 (끈 상태에서도 증상이 같으면 진단과 무관) · 이 기기에 기억 (sz_touch_off)
         //   판단: 버튼을 짧게 눌렀는데(이동 10px·0.5초 이내) 클릭 없음 + 스크롤중/취소 = 브라우저가 터치를 스크롤로 처리 /
         //         누름 자체가 없음 = 기기·브라우저 쪽 / 늦음이 큼 = 페이지가 바쁨 / 막힘 = 코드가 기본 동작을 막음
         // ════════════════════════════════════════════════════════
         var 터치 = { 키: 격 ? 'sz_touch_g' : 'sz_touch_d', 목록: [], 열린: {}, 붙잡힘: {}, 긴: [], 입력늦음: [], 켜진때: Date.now(), 마지막누름: 0, 클릭대기: null, 저장타: 0,
-                     마지막스크롤: 0, 스크롤대상: '', 켬: 읽기('sz_touch_off') !== '1', 떼기: [] };
+                     마지막스크롤: 0, 스크롤대상: '', 켬: 읽기('sz_touch_off') !== '1', 보정: 읽기('sz_touch_fix') === '1', 떼기: [] };
         (function () { var a = 읽기(터치.키, true); if (Array.isArray(a)) 터치.목록 = a.slice(0, 80); })();
-        function 터치_저장() { if (터치.저장타) return; 터치.저장타 = setTimeout(function () { 터치.저장타 = 0; 저장(터치.키, 터치.목록); }, 1500); }
+        function 터치_저장() { if (!터치.켬 || 터치.저장타) return; 터치.저장타 = setTimeout(function () { 터치.저장타 = 0; 저장(터치.키, 터치.목록); }, 1500); }
         function 터치_지우기() { 터치.목록 = []; 저장(터치.키, []); }
-        function 터치남기기(x) { x.at = Date.now(); 터치.목록.unshift(x); if (터치.목록.length > 80) 터치.목록.length = 80; 터치_저장(); return x; }
+        function 터치남기기(x) { x.at = Date.now(); if (!터치.켬) return x; 터치.목록.unshift(x); if (터치.목록.length > 80) 터치.목록.length = 80; 터치_저장(); return x; }
         function 터치_요소(el) {
             if (!el || !el.tagName) return '?';
             var t = el.tagName.toLowerCase();
@@ -32075,6 +32077,20 @@
             } catch (e) { }
             return false;
         }
+        // 순간 튐: 한 번에 40px 넘게 툭 튀었고 그 한 번이 전체 이동의 60% 이상 (손가락으로 미는 동작은 여러 번에 나눠 조금씩 움직임)
+        function 터치_순간튐(x) { return !!(x && x.이동 >= 20 && x.큰걸음 >= 40 && x.튐비율 >= 60); }
+        // 순간 튐 보정 (켠 경우만): 버튼·줄을 0.5초 안에 짧게 눌렀는데 이동이 순간 튐이고, 0.35초 안에 클릭이 안 오면 → 처음 누른 자리를 대신 클릭
+        function 터치_보정예약(x, el) {
+            setTimeout(function () {
+                if (x.클릭 || !el || !el.isConnected) return;
+                var 대상 = null;
+                try { 대상 = el.closest('button, a[href], select, input, textarea, label, summary, [role="button"], [role="tab"], [onclick], [data-a], [data-t], [data-tab]'); } catch (e) { }
+                if (!대상) for (var n = el, k = 0; n && n.nodeType === 1 && k < 4; n = n.parentElement, k++) { try { if (getComputedStyle(n).cursor === 'pointer') { 대상 = n; break; } } catch (e) { } }
+                대상 = 대상 || el;
+                x.보정클릭 = 터치_요소(대상); 터치_저장();
+                try { 대상.click(); } catch (e) { }
+            }, 350);
+        }
         function 터치_켜기() {
             if (터치.떼기.length) return;
             var 옵 = { capture: true, passive: true };
@@ -32083,13 +32099,15 @@
                 var 지금 = Date.now(), 늦 = e.timeStamp > 0 ? Math.max(0, Math.round(performance.now() - e.timeStamp)) : null;
                 var x = 터치남기기({ 종류: '누름', 손가락: e.touches.length, 늦음: 늦, 대상: 터치_요소(e.target), 버튼: 터치_버튼(e.target) });
                 if (터치.마지막스크롤 && 지금 - 터치.마지막스크롤 < 1000) x.스크롤중 = 터치.스크롤대상 || '화면';   // 누르기 직전 1초 안에 스크롤이 움직이고 있었음
-                for (var i = 0; i < e.changedTouches.length; i++) { var c = e.changedTouches[i]; 터치.열린[c.identifier] = { at: 지금, 알림: false, x: c.clientX, y: c.clientY, 최대: 0, 기록: x }; }
+                for (var i = 0; i < e.changedTouches.length; i++) { var c = e.changedTouches[i]; 터치.열린[c.identifier] = { at: 지금, 알림: false, x: c.clientX, y: c.clientY, 최대: 0, 기록: x, el: e.target, lx: c.clientX, ly: c.clientY, 걸음: 0, 경로: 0, 큰걸음: 0 }; }
                 터치.마지막누름 = 지금; 터치.클릭대기 = x;
             }, 옵);
             붙(window, 'touchmove', function (e) {
                 for (var i = 0; i < e.changedTouches.length; i++) {
                     var c = e.changedTouches[i], o = 터치.열린[c.identifier]; if (!o) continue;
                     var d = Math.round(Math.hypot(c.clientX - o.x, c.clientY - o.y)); if (d > o.최대) o.최대 = d;
+                    var 걸 = Math.hypot(c.clientX - o.lx, c.clientY - o.ly);   // 앞 좌표에서 이번 좌표까지 (한 번에 움직인 거리)
+                    if (걸 > 0) { o.걸음++; o.경로 += 걸; if (걸 > o.큰걸음) o.큰걸음 = 걸; o.lx = c.clientX; o.ly = c.clientY; }
                 }
             }, 옵);
             function 뗌(e, 취소) {
@@ -32100,6 +32118,11 @@
                         o.기록.이동 = Math.max(o.최대, d); o.기록.누른ms = Date.now() - o.at;
                         if (취소) o.기록.터치취소 = true;
                         if (o.기록.at && 터치.마지막스크롤 > o.기록.at) o.기록.스크롤함 = 터치.스크롤대상 || '화면';
+                        var 끝걸 = Math.hypot(c.clientX - o.lx, c.clientY - o.ly);
+                        if (끝걸 > 0) { o.걸음++; o.경로 += 끝걸; if (끝걸 > o.큰걸음) o.큰걸음 = 끝걸; }
+                        if (o.걸음) { o.기록.걸음 = o.걸음; o.기록.큰걸음 = Math.round(o.큰걸음); o.기록.튐비율 = o.경로 > 0 ? Math.round(o.큰걸음 / o.경로 * 100) : 0; }
+                        o.기록.순간튐 = 터치_순간튐(o.기록);
+                        if (!취소 && 터치.보정 && o.기록.순간튐 && o.기록.버튼 && o.기록.누른ms <= 500) 터치_보정예약(o.기록, o.el);
                         터치_저장();
                     }
                     delete 터치.열린[c.identifier];
@@ -32138,24 +32161,33 @@
             터치.떼기.push(function () { clearInterval(타); });
         }
         function 터치_끄기() { 터치.떼기.forEach(function (f) { try { f(); } catch (e) { } }); 터치.떼기 = []; 터치.열린 = {}; 터치.붙잡힘 = {}; 터치.긴 = []; 터치.입력늦음 = []; 터치.클릭대기 = null; }
+        function 터치_다시붙이기() { 터치_끄기(); if (터치.켬 || 터치.보정) 터치_켜기(); }
         function 터치_켜고끄기() {
+            if (터치.켬) { 터치남기기({ 종류: '진단 끔' }); 저장(터치.키, 터치.목록); }
             터치.켬 = !터치.켬; 저장('sz_touch_off', 터치.켬 ? null : '1');
-            if (터치.켬) { 터치_켜기(); 터치남기기({ 종류: '진단 켬' }); } else { 터치남기기({ 종류: '진단 끔' }); 저장(터치.키, 터치.목록); 터치_끄기(); }
-            알림_잠깐(터치.켬 ? '터치 진단을 켰습니다' : '터치 진단을 껐습니다 (감시 코드를 모두 뗌)');
+            터치_다시붙이기();
+            if (터치.켬) 터치남기기({ 종류: '진단 켬' });
+            알림_잠깐(터치.켬 ? '터치 진단을 켰습니다' : (터치.보정 ? '터치 진단 기록을 껐습니다 (순간 튐 보정은 계속 작동)' : '터치 진단을 껐습니다 (감시 코드를 모두 뗌)'));
         }
-        if (터치.켬) 터치_켜기();
+        function 터치_보정켜고끄기() {
+            터치.보정 = !터치.보정; 저장('sz_touch_fix', 터치.보정 ? '1' : null);
+            터치_다시붙이기(); 터치남기기({ 종류: 터치.보정 ? '보정 켬' : '보정 끔' });
+            알림_잠깐(터치.보정 ? '순간 튐 보정을 켰습니다 (이 기기만)' : '순간 튐 보정을 껐습니다');
+        }
+        if (터치.켬 || 터치.보정) 터치_켜기();
         // 한 건을 글로 (화면·복사 공용)
         function 터치_한줄(x) {
             if (x.종류 === '누름') {
                 var 꼬리 = [];
                 if (x.이동 != null) 꼬리.push('이동 ' + x.이동 + 'px ' + (x.누른ms / 1000).toFixed(2) + '초');
+                if (x.걸음) 꼬리.push('경로 ' + x.걸음 + '번 · 한 번에 최대 ' + x.큰걸음 + 'px(' + x.튐비율 + '%)' + (x.순간튐 ? ' 순간 튐' : ''));
                 if (x.스크롤중) 꼬리.push('누르기 직전 스크롤 중(' + x.스크롤중 + ')');
                 if (x.스크롤함) 꼬리.push('누르는 동안 스크롤(' + x.스크롤함 + ')');
                 if (x.브라우저취소) 꼬리.push('브라우저가 스크롤로 보고 취소');
                 if (x.터치취소) 꼬리.push('터치 취소');
                 if (x.막힘) 꼬리.push('코드가 기본 동작 막음');
                 return '손가락 ' + x.손가락 + (x.늦음 != null ? ' · 늦음 ' + x.늦음 + 'ms' : '') + ' · ' + (x.버튼 ? '[버튼] ' : '') + x.대상 + (꼬리.length ? ' · ' + 꼬리.join(' · ') : '') +
-                    (x.클릭 ? ' → 클릭 ' + x.클릭ms + 'ms' + (x.클릭 !== x.대상 ? ' ' + x.클릭 : '') : ' → 클릭 없음');
+                    (x.보정클릭 ? ' → 보정으로 대신 클릭 ' + x.보정클릭 : x.클릭 ? ' → 클릭 ' + x.클릭ms + 'ms' + (x.클릭 !== x.대상 ? ' ' + x.클릭 : '') : ' → 클릭 없음');
             }
             if (x.종류 === '취소') return '남은 손가락 ' + x.손가락 + ' · ' + x.대상;
             if (x.종류 === '끝나지 않은 터치') return x.초 + '초째 손을 뗀 신호가 안 옴';
@@ -32177,7 +32209,7 @@
         }
         function 터치_글() {
             var v = 터치_요약값(), 시각 = function (t) { return new Date(t + 9 * 3600e3).toISOString().slice(5, 19).replace('T', ' ').replace('-', '/'); };
-            var 줄 = ['[터치 진단] ' + (격 ? '대시보드2' : '대시보드1') + ' · 복사 ' + 시각(v.지금) + ' (KST) · 판 ' + ((document.body.innerHTML.match(/판 (\d{4}\.\d{2}\.\d{2}[a-z]?)/) || [])[1] || '?') + ' · 진단 ' + (터치.켬 ? '켬' : '꺼짐'),
+            var 줄 = ['[터치 진단] ' + (격 ? '대시보드2' : '대시보드1') + ' · 복사 ' + 시각(v.지금) + ' (KST) · 판 ' + ((document.body.innerHTML.match(/판 (\d{4}\.\d{2}\.\d{2}[a-z]?)/) || [])[1] || '?') + ' · 진단 ' + (터치.켬 ? '켬' : '꺼짐') + ' · 순간 튐 보정 ' + (터치.보정 ? '켬' : '꺼짐'),
                 '기기: ' + navigator.userAgent + ' · 코어 ' + (navigator.hardwareConcurrency || '?') + (navigator.deviceMemory ? ' · 메모리 ' + navigator.deviceMemory + 'GB' : '') + ' · 화면 ' + screen.width + 'x' + screen.height + ' · 배율 ' + (window.devicePixelRatio || 1),
                 '화면 켠 지 ' + Math.round((v.지금 - 터치.켜진때) / 1000) + '초 · 마지막 터치 ' + (터치.마지막누름 ? Math.round((v.지금 - 터치.마지막누름) / 1000) + '초 전' : '없음') + ' · 끝나지 않은 터치 ' + v.안끝 + ' · 붙잡힌 포인터 ' + v.붙,
                 '최근 1분 긴 작업 ' + v.긴수 + '번 합 ' + v.긴합 + 'ms 최대 ' + v.긴최대 + 'ms · 입력 처리 늦음 최대 ' + (v.늦최대 != null ? v.늦최대 + 'ms' : '-') + (v.메 != null ? ' · 메모리 ' + v.메 + 'MB' : '') + ' · 화면 요소 ' + v.요소,
@@ -32209,7 +32241,7 @@
                 '화면 켠 지 <b>' + 분(v.지금 - 터치.켜진때) + '</b> · 마지막 터치 <b>' + (터치.마지막누름 ? 분(v.지금 - 터치.마지막누름) + ' 전' : '없음') + '</b><br>' +
                 '끝나지 않은 터치 <b>' + v.안끝 + '</b> · 붙잡힌 포인터 <b>' + v.붙 + '</b> · 최근 1분 긴 작업 <b>' + v.긴수 + '번 ' + (v.긴합 / 1000).toFixed(1) + '초</b> (최대 ' + v.긴최대 + 'ms)' +
                 ' · 입력 처리 늦음 최대 <b>' + (v.늦최대 != null ? v.늦최대 + 'ms' : '—') + '</b>' + (v.메 != null ? ' · 메모리 <b>' + v.메 + 'MB</b>' : '') + ' · 화면 요소 <b>' + v.요소.toLocaleString('en-US') + '</b><br>' +
-                '<span style="opacity:.75">' + esc(기기) + '</span></div>'
+                '순간 튐 보정 <b>' + (터치.보정 ? '켬' : '꺼짐') + '</b> · <span style="opacity:.75">' + esc(기기) + '</span></div>'
                 : '<div class="kr-sub" style="line-height:1.6"><b>진단 꺼짐</b> · 감시 코드를 모두 뗀 상태 (이 상태에서도 터치가 안 되면 진단 기능과는 관계없음)</div>';
             var 목 = 터치.목록.slice(0, 40).map(function (x) {
                 var 시 = new Date(x.at + 9 * 3600e3).toISOString().slice(5, 19).replace('T', ' ').replace('-', '/');
@@ -32217,7 +32249,7 @@
             }).join('');
             넣기(el, 요약 + (목 ? '<div class="kr-nlist us-sigl">' + 목 + '</div>' : '<div class="kr-empty">기록 없음 · 화면을 누르면 여기에 남습니다</div>') +
                 '<div class="kr-sub">터치가 안 될 때 <b>버튼·탭</b>을 몇 번 눌러 보고 → 화면을 껐다 켠 뒤 [복사] · 이 창(' + (격 ? '대시보드2' : '대시보드1') + ')만 기록 · 본인 기기에서만 보임 ' +
-                '<button type="button" class="kr-nclr" data-a="tchcp">복사</button> <button type="button" class="kr-nclr" data-a="tchtog">' + (터치.켬 ? '진단 끄기' : '진단 켜기') + '</button> <button type="button" class="kr-nclr" data-a="tchclr">지우기</button></div>');
+                '<button type="button" class="kr-nclr" data-a="tchcp">복사</button> <button type="button" class="kr-nclr" data-a="tchtog">' + (터치.켬 ? '진단 끄기' : '진단 켜기') + '</button> <button type="button" class="kr-nclr" data-a="tchfix">' + (터치.보정 ? '보정 끄기' : '보정 켜기') + '</button> <button type="button" class="kr-nclr" data-a="tchclr">지우기</button></div>');
         }
         function 멈춤그리기(el) {
             if (!el) return;
